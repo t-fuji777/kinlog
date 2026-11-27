@@ -20,10 +20,10 @@
 <meta name="theme-color" content="#1d1d22">
 <meta name="description" content="筋トレ・HIIT・体幹・有酸素のトレーニング記録アプリ">
 
-<!-- iOS用：ホーム画面追加時のアイコン・スプラッシュ・ステータスバー -->
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="筋LOG">
+<!-- iOS用：ホーム画面追加時のアイコン・スプラッシュ -->
+<!-- ステータスバーは先頭の default を使う。black-translucent（ステータスバーの下までページを描く）は
+     iOS 26.1 以降で画面上部にOSのぼかし（白いモヤ）が重なり、CSSでは消せないため使わない。
+     default ではページはステータスバーの下から始まり、ステータスバーは上部に固定したヘッダーの色になる -->
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="apple-touch-icon" sizes="120x120" href="icons/icon-120.png">
 <link rel="apple-touch-icon" sizes="152x152" href="icons/icon-152.png">
