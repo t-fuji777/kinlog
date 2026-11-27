@@ -119,6 +119,9 @@
   }
   body {
     min-height: 100vh;
+    /* ステータスバーが別の帯になった時、100vh が使える高さより大きく出てスクロールできてしまうため、
+       実際に使える高さ（--app-h：JSで window.innerHeight を入れる）を優先する */
+    min-height: var(--app-h, 100vh);
     padding-top: 0; /* ヘッダー側でsafe-area分の余白を確保するため、body自体は0に */
     padding-bottom: 0;
     /* Subtle atmospheric background — 単色のみ（グラデは ::before で固定描画） */
@@ -151,6 +154,7 @@
     margin: 0 auto;
     min-height: 100vh;
     min-height: 100dvh;
+    min-height: var(--app-h, 100dvh);
     display: flex;
     flex-direction: column;
   }
@@ -426,7 +430,7 @@
 
   /* ==================== SETUP ==================== */
   .setup-bg {
-    min-height: 100vh; min-height: 100dvh;
+    min-height: 100vh; min-height: 100dvh; min-height: var(--app-h, 100dvh);
     display: flex; align-items: center; justify-content: center;
     padding: 20px 16px;
     background:
@@ -8866,6 +8870,25 @@
 </div>
 
 <script>
+  // ============================================================
+  // 実際に使える画面の高さを --app-h に入れる。
+  // iOS でステータスバーが画面と別の帯になる設定では、CSS の 100vh がステータスバー込みの高さになり、
+  // 内容が収まっていてもその差だけスクロールできてしまうため、こちらを最低の高さに使う
+  // ============================================================
+  (function setupAppHeight() {
+    function apply() {
+      try {
+        var h = window.innerHeight;
+        if (h > 0) document.documentElement.style.setProperty('--app-h', h + 'px');
+      } catch (e) { /* noop */ }
+    }
+    apply();
+    window.addEventListener('resize', apply);
+    window.addEventListener('pageshow', apply);
+    window.addEventListener('orientationchange', function () { setTimeout(apply, 300); });
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) apply(); });
+  })();
+
   // ============================================================
   // 配布用：console出力を全て無効化（log/warn/error/info/debugすべて）
   // ------------------------------------------------------------
