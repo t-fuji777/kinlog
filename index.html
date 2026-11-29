@@ -9263,6 +9263,8 @@
     } catch (_) { return null; }
   }
   function clearWorkoutDraft() {
+    // テストモード中は端末の下書きに触れない（消すのも書き込みのうち）
+    try { if (isAdminMode) return; } catch (_) { /* noop */ }
     try { localStorage.removeItem(DRAFT_KEY); } catch (_) { /* noop */ }
   }
 
@@ -12406,6 +12408,7 @@
   //   { steps:[{kind:'phase'|'gap', phase, set, sec}], idx, sets, running, startMs, accMs, handle, done }
   let oneOffSeq = null;
   let oneOffWakeLock = null;
+  let oneOffWakePending = false;
   function quickClone(v) {
     try { return JSON.parse(JSON.stringify(v)); } catch (e) { return null; }
   }
@@ -14159,6 +14162,12 @@
       openTimeEdit('total');
       return;
     }
+    // 単発トレッドミル：合計のタイマーは自動進行と一緒に動かす。
+    // タップは「一時停止／再開」として扱い、開始前と完了後は何もしない（進行と合計がずれないように）
+    if (oneOffSeqActive()) {
+      if (oneOffSeq && !oneOffSeq.done) oneOffSeqMainTap();
+      return;
+    }
     if (isElapsedRunning()) {
       pauseElapsedTimer();
     } else {
@@ -14287,6 +14296,12 @@
   function resetElapsedTimer() {
     // 履歴の編集中は 00:00 に戻さない（時間はタップして編集する）
     if (editingHistoryDate) return;
+    // 単発トレッドミル：合計だけを 00:00 に戻さない。開始後は、進み具合ごと戻す確認を出す
+    if (oneOffSeqActive() && oneOffSeq) {
+      if (oneOffSeq.running) { toast('一時停止してからリセットしてください'); return; }
+      oneOffSeqAskReset();
+      return;
+    }
     if (isElapsedRunning()) {
       toast('タイマーを停止してからリセットしてください');
       return;
@@ -15941,13 +15956,23 @@
       else { step = 0.1; min = 1; max = 20; }
     }
     let current = hiitPhaseValue(ex, phase, kind);
-    if (kind === 'time') current = Math.round(current / step) * step;
+    let timeValues;
+    if (kind === 'time') {
+      current = Math.max(1, Math.round(Number(current) || 0));
+      if (current % step !== 0 || current < min) {
+        timeValues = [];
+        for (let v = min; v <= max; v += step) timeValues.push(v);
+        if (timeValues.indexOf(current) === -1) timeValues.push(current);
+        timeValues.sort((a, b) => a - b);
+        min = timeValues[0];
+      }
+    }
     if (current < min) current = min;
     if (current > max) current = max;
     pickerContext = { type: 'hiitPhase', exIdx: idx, phase, kind, step, min, max };
     document.getElementById('pickerTitle').textContent = ph.label + '：' + oneOffCol(kind).name;
     document.getElementById('pickerUnit').textContent = unit;
-    showPicker(current, step, min, max, kind === 'time' ? 'time' : undefined);
+    showPicker(current, step, min, max, kind === 'time' ? 'time' : undefined, timeValues);
   }
   // val：時間は秒、傾斜・速度はそのままの数値
   function setHiitPhaseValue(idx, phase, kind, val) {
@@ -16021,14 +16046,17 @@
     }
     const gap = oneOffGapSec();
     const steps = [];
-    order.forEach((o, i) => {
-      if (i > 0 && gap > 0) steps.push({ kind: 'gap', phase: o.phase, set: o.set, sec: gap });
-      steps.push({ kind: 'phase', phase: o.phase, set: o.set, sec: Math.max(1, Math.round(Number(hiitPhaseValue(ex, o.phase, 'time')) || 0)) });
+    order.forEach(o => {
+      const sec = Math.round(Number(hiitPhaseValue(ex, o.phase, 'time')) || 0);
+      // 時間が 0 の行は飛ばす
+      if (sec <= 0) return;
+      if (steps.length > 0 && gap > 0) steps.push({ kind: 'gap', phase: o.phase, set: o.set, sec: gap });
+      steps.push({ kind: 'phase', phase: o.phase, set: o.set, sec: sec });
     });
     return steps;
   }
   function oneOffSeqElapsedMs(q) {
-    return q.accMs + (q.running ? (Date.now() - q.startMs) : 0);
+    return q.accMs + (q.running ? Math.max(0, Date.now() - q.startMs) : 0);
   }
   // 画面に出す内容をまとめる
   function oneOffSeqInfo(ex) {
@@ -16093,12 +16121,17 @@
   // 動いている間は画面が自動で消えないようにする（対応している端末のみ）
   function oneOffWakeAcquire() {
     try {
-      if (!navigator.wakeLock || !navigator.wakeLock.request || oneOffWakeLock) return;
+      if (!navigator.wakeLock || !navigator.wakeLock.request) return;
+      // 解除済みのものが残っていたら捨てる。依頼中は重ねて依頼しない
+      if (oneOffWakeLock && oneOffWakeLock.released) oneOffWakeLock = null;
+      if (oneOffWakeLock || oneOffWakePending) return;
+      oneOffWakePending = true;
       navigator.wakeLock.request('screen').then(lock => {
-        if (!(oneOffSeq && oneOffSeq.running)) { try { lock.release(); } catch (e) {} return; }
+        oneOffWakePending = false;
+        if (!(oneOffSeq && oneOffSeq.running) || oneOffWakeLock) { try { lock.release(); } catch (e) {} return; }
         oneOffWakeLock = lock;
         if (lock.addEventListener) lock.addEventListener('release', () => { if (oneOffWakeLock === lock) oneOffWakeLock = null; });
-      }).catch(() => { /* noop */ });
+      }).catch(() => { oneOffWakePending = false; });
     } catch (e) { /* noop */ }
   }
   function oneOffWakeRelease() {
@@ -16120,7 +16153,7 @@
     if (!q || !q.running) return;
     if (!oneOffSeqActive()) { oneOffSeqClear(); return; }
     // 経過時間から今の行を求める（画面を閉じていた間の分もまとめて進める）
-    let el = q.accMs + (Date.now() - q.startMs);
+    let el = q.accMs + Math.max(0, Date.now() - q.startMs);
     let advanced = false;
     while (q.idx < q.steps.length && el >= q.steps[q.idx].sec * 1000) {
       el -= q.steps[q.idx].sec * 1000;
@@ -16128,7 +16161,7 @@
       advanced = true;
     }
     if (advanced) { q.accMs = el; q.startMs = Date.now(); }
-    if (q.idx >= q.steps.length) { oneOffSeqFinish(); return; }
+    if (q.idx >= q.steps.length) { oneOffSeqFinish(el); return; }
     if (advanced) {
       oneOffSeqSound();
       renderExerciseList();
@@ -16163,6 +16196,7 @@
     oneOffWakeRelease();
     // 下のタイマー（合計）も一緒に止める
     try { pauseElapsedTimer(); } catch (e) { /* noop */ }
+    oneOffSeqSyncTotal();
     renderExerciseList();
     oneOffSeqPaint();
   }
@@ -16179,7 +16213,15 @@
     renderExerciseList();
     oneOffSeqPaint();
   }
-  function oneOffSeqFinish() {
+  // 合計のタイマーの表示を、止めた時点の正確な値に合わせる
+  function oneOffSeqSyncTotal() {
+    try {
+      const elT = document.getElementById('elapsedTimer');
+      if (elT && !isElapsedRunning()) elT.innerHTML = formatElapsedHtml(elapsedAccumulatedMs || 0);
+    } catch (e) { /* noop */ }
+  }
+  // overMs：最後の行が終わってから過ぎていた時間（画面を閉じている間に終わった時など）
+  function oneOffSeqFinish(overMs) {
     const q = oneOffSeq;
     if (!q) return;
     oneOffSeqStopTick();
@@ -16188,23 +16230,39 @@
     q.idx = q.steps.length;
     oneOffWakeRelease();
     const ex = workoutSession && workoutSession.exercises && workoutSession.exercises[0];
+    // 下のタイマー（合計）はここで止めて、かかった時間を残す。終わってから過ぎていた分は引く
+    try { pauseElapsedTimer(); } catch (e) { /* noop */ }
+    try {
+      const over = Math.max(0, Number(overMs) || 0);
+      if (over > 0) elapsedAccumulatedMs = Math.max(0, (elapsedAccumulatedMs || 0) - over);
+    } catch (e) { /* noop */ }
+    oneOffSeqSyncTotal();
     if (ex) {
       ex.judge = 'ok';
-      ex.duration = ex.elapsedSeconds || 0;
+      let total = ex.elapsedSeconds || 0;
+      try { total = Math.max(0, Math.floor((elapsedAccumulatedMs || 0) / 1000) - (ex._elapsedAtStart || 0)); } catch (e) { /* noop */ }
+      ex.elapsedSeconds = total;
+      ex.duration = total;
     }
-    // 下のタイマー（合計）はここで止めて、かかった時間を残す
-    try { pauseElapsedTimer(); } catch (e) { /* noop */ }
     oneOffSeqSound();
     renderExerciseList();
     oneOffSeqPaint();
     toast('✓ 完了');
   }
   // 開始ボタン：開始 → 一時停止 → 再開
+  let oneOffSeqLastTap = 0;
   function oneOffSeqMainTap() {
     if (!oneOffSeqActive()) return;
-    if (!oneOffSeq) { oneOffSeqStart(); return; }
-    if (oneOffSeq.done) return;
-    if (oneOffSeq.running) oneOffSeqPause(); else oneOffSeqResume();
+    // 続けて2回押した時の2回目は無視する（押した位置のボタンが入れ替わるため）
+    // 基準は「前の処理が終わった時刻」。開始の処理に時間がかかっても、直後の2回目を通さない
+    if (Math.abs(Date.now() - oneOffSeqLastTap) < 450) return;
+    try {
+      if (!oneOffSeq) { oneOffSeqStart(); return; }
+      if (oneOffSeq.done) return;
+      if (oneOffSeq.running) oneOffSeqPause(); else oneOffSeqResume();
+    } finally {
+      oneOffSeqLastTap = Date.now();
+    }
   }
   function oneOffSeqAskReset() {
     if (!oneOffSeqActive() || !oneOffSeq) return;
