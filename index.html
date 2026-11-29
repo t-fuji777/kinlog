@@ -19094,6 +19094,9 @@
           // （丸ごと置換でウェイトスタック設定が消えてプレートロードに戻るのを防ぐ）
           const mk = ex.machineKind || (arr[existingIdx] && arr[existingIdx].machineKind);
           if (mk) updated.machineKind = mk;
+          // 位置は保持（丸ごと置換で位置が消えるのを防ぐ）
+          const pl = arr[existingIdx] && arr[existingIdx].positionList;
+          if (Array.isArray(pl) && pl.length > 0) updated.positionList = pl.map(p => ({ ...p }));
           arr[existingIdx] = updated;
         } else {
           if (ex.machineKind) updated.machineKind = ex.machineKind;
@@ -19427,6 +19430,11 @@
       machineKind: candidate.machineKind || (existingIdx >= 0 && pool[menuId][existingIdx] && pool[menuId][existingIdx].machineKind) || undefined,
       manualEdit: true
     };
+    // 位置：渡された時はその内容（空なら消す）、渡されなければ今の登録の位置を引き継ぐ
+    const posSrc = (candidate.positionList !== undefined)
+      ? candidate.positionList
+      : (existingIdx >= 0 && pool[menuId][existingIdx] ? pool[menuId][existingIdx].positionList : null);
+    if (Array.isArray(posSrc) && posSrc.length > 0) newEntry.positionList = posSrc.map(p => ({ ...p }));
     if (existingIdx >= 0) {
       pool[menuId].splice(existingIdx, 1, newEntry);
     } else {
@@ -19545,6 +19553,10 @@
       judge: null,
       keepReps: null
     };
+    // 登録してある位置を引き継ぐ
+    if (Array.isArray(candidate.positionList) && candidate.positionList.length > 0) {
+      newEx.positionList = candidate.positionList.map(p => ({ ...p }));
+    }
     // 元のインデックスの直後に挿入
     workoutSession.exercises.splice(exIdx + 1, 0, newEx);
     closeSwapModal();
@@ -20894,6 +20906,10 @@
       };
       // 種類(machineKind)を保持（落とすとウェイトスタック設定がプレートロードに戻る）
       if (target.machineKind) newEx.machineKind = target.machineKind;
+      // 位置も持ち越す
+      if (Array.isArray(target.positionList) && target.positionList.length > 0) {
+        newEx.positionList = target.positionList.map(p => ({ ...p }));
+      }
       if (dest === 'storage') newEx.stored = true;
       // 重複チェックは移動先の区分で判定（メイン行き=非stored同名、保管行き=stored同名）。
       // 追加できなかった場合は代替プールから消さず、成功トーストも出さない
@@ -20931,7 +20947,9 @@
           weight: ex.weight,
           reps: ex.reps,
           sets: ex.sets,
-          machineKind: ex.machineKind
+          machineKind: ex.machineKind,
+          // 位置も持ち越す
+          positionList: getPositionList(ex).map(p => ({ ...p }))
         });
       }
     }
@@ -21012,7 +21030,8 @@
       weight: target.weight,
       reps: target.reps,
       sets: target.sets,
-      machineKind: target.machineKind
+      machineKind: target.machineKind,
+      positionList: Array.isArray(target.positionList) ? target.positionList.map(p => ({ ...p })) : null
     });
     const formModal = document.getElementById('exerciseFormModal');
     formModal.classList.remove('add-mode');
@@ -21363,30 +21382,22 @@
     const numErrEl = document.getElementById('positionNumError');
     if (numErrEl) numErrEl.style.display = 'none';
 
-    // 番号グリッド（既に他の位置で使われている番号を集める）
+    // 番号グリッド。ほかの位置で選んでいる番号も選べる（同じ番号を複数の位置で使える）
     const grid = document.getElementById('positionEditorNumGrid');
     grid.innerHTML = '';
-    const usedNums = new Set();
-    list.forEach((p, pi) => {
-      if (!isNew && pi === posIdx) return;
-      if (p.num) usedNums.add(String(p.num));
-    });
     for (let i = 1; i <= 20; i++) {
       const n = String(i);
       const el = document.createElement('div');
-      const isUsed = usedNums.has(n);
-      el.className = 'position-item' + (n === current.num ? ' selected' : '') + (isUsed ? ' used' : '');
+      el.className = 'position-item' + (n === current.num ? ' selected' : '');
       el.textContent = n;
-      if (!isUsed) {
-        el.onclick = () => {
-          // フォーム用の選択処理（既存 selectEditorNum と同じ動作）
-          if (!exFormPosEditContext) return;
-          exFormPosEditContext.selectedNum = n;
-          document.querySelectorAll('#positionEditorNumGrid .position-item').forEach(g => g.classList.remove('selected'));
-          el.classList.add('selected');
-          if (numErrEl) numErrEl.style.display = 'none';
-        };
-      }
+      el.onclick = () => {
+        // フォーム用の選択処理（既存 selectEditorNum と同じ動作）
+        if (!exFormPosEditContext) return;
+        exFormPosEditContext.selectedNum = n;
+        document.querySelectorAll('#positionEditorNumGrid .position-item').forEach(g => g.classList.remove('selected'));
+        el.classList.add('selected');
+        if (numErrEl) numErrEl.style.display = 'none';
+      };
       grid.appendChild(el);
     }
     exFormPosEditContext.selectedNum = current.num || '';
@@ -22006,7 +22017,8 @@
         weight: exerciseData.weight,
         reps: exerciseData.reps,
         sets: exerciseData.sets,
-        machineKind: exerciseData.machineKind
+        machineKind: exerciseData.machineKind,
+        positionList: exerciseData.positionList || null
       };
       // 現在のワークアウトのメニューIDに保存
       const menuId = workoutSession ? workoutSession.menuId : null;
@@ -22029,6 +22041,9 @@
         judge: null,
         keepReps: null
       };
+      if (Array.isArray(candidate.positionList) && candidate.positionList.length > 0) {
+        newEx.positionList = candidate.positionList.map(p => ({ ...p }));
+      }
       workoutSession.exercises.splice(exIdx + 1, 0, newEx);
       closeExerciseForm();
       renderExerciseList();
@@ -22055,7 +22070,8 @@
         weight: exerciseData.weight,
         reps: exerciseData.reps,
         sets: exerciseData.sets,
-        machineKind: exerciseData.machineKind
+        machineKind: exerciseData.machineKind,
+        positionList: exerciseData.positionList || null
       });
       closeExerciseForm();
       renderMenuEditor();
@@ -22088,7 +22104,8 @@
         weight: exerciseData.weight,
         reps: exerciseData.reps,
         sets: exerciseData.sets,
-        machineKind: exerciseData.machineKind
+        machineKind: exerciseData.machineKind,
+        positionList: exerciseData.positionList || null
       });
       closeExerciseForm();
       renderMenuEditor();
@@ -22200,6 +22217,21 @@
           });
           if (changed) setMenuExercises(mid, exs);
         });
+        // 代替の登録（代替プール）にある同じ名前の種目にも反映 → 次に代替した時も位置が出る
+        if (typeof loadSwapPool === 'function' && typeof saveSwapPool === 'function') {
+          const pool = loadSwapPool();
+          let poolChanged = false;
+          Object.keys(pool).forEach(mid => {
+            if (!Array.isArray(pool[mid])) return;
+            pool[mid].forEach(c => {
+              if (!c || c.name !== ex.name) return;
+              if (newList) c.positionList = newList.map(p => ({ ...p }));
+              else delete c.positionList;
+              poolChanged = true;
+            });
+          });
+          if (poolChanged) saveSwapPool(pool);
+        }
       }
     } catch (_) { /* noop */ }
   }
@@ -22243,22 +22275,13 @@
     // 番号グリッドを組む
     const grid = document.getElementById('positionEditorNumGrid');
     grid.innerHTML = '';
-    // 既に他の位置で使われている番号を集める（編集中の自分は除外）
-    const usedNums = new Set();
-    list.forEach((p, pi) => {
-      if (!isNew && pi === posIdx) return; // 編集中の自分は除外
-      if (p.num) usedNums.add(String(p.num));
-    });
-    // 1-20の選択肢
+    // 1-20の選択肢。ほかの位置で選んでいる番号も選べる（同じ番号を複数の位置で使える）
     for (let i = 1; i <= 20; i++) {
       const n = String(i);
       const el = document.createElement('div');
-      const isUsed = usedNums.has(n);
-      el.className = 'position-item' + (n === current.num ? ' selected' : '') + (isUsed ? ' used' : '');
+      el.className = 'position-item' + (n === current.num ? ' selected' : '');
       el.textContent = n;
-      if (!isUsed) {
-        el.onclick = () => selectEditorNum(n);
-      }
+      el.onclick = () => selectEditorNum(n);
       grid.appendChild(el);
     }
     positionEditorContext.selectedNum = current.num || '';
@@ -22507,9 +22530,9 @@
   let declinedDefaultWeights = {};
 
   function openDefaultUpdateConfirm(exIdx, info) {
-    // 代替種目（swappedFrom）はメニュー本体に反映しない。確認ダイアログ自体を出さない。
+    // 代替種目（swappedFrom）：重量の確認だけ出す（保存先はメニュー本体ではなく、代替の登録）
     const _ex = (workoutSession && Array.isArray(workoutSession.exercises)) ? workoutSession.exercises[exIdx] : null;
-    if (_ex && _ex.swappedFrom) return;
+    if (_ex && _ex.swappedFrom && info && info.type !== 'weight') return;
     // 既にモーダルが開いている場合はキューに積んでおく
     if (pendingDefaultUpdate) {
       defaultUpdateQueue.push({ exIdx, info });
@@ -22575,10 +22598,17 @@
       // 代替の値は代替プールで別管理しているため、ここでメイン側に新規エントリを作ると
       // 「undefined回 × undefinedセット」の幽霊種目がメニュー編集に残ってしまう。
       // セッション中の判定整合のため currentWorkout 側だけ更新して終わる。
+      // 代わりに、代替の登録（代替プール）にある同じ名前の種目へ書く。
+      // （代替を差し込んだ後は並びの番号がメニューとずれるため、currentWorkout 側は番号で触らない）
       if (ex && ex.swappedFrom) {
-        if (currentWorkout && Array.isArray(currentWorkout.exercises) && currentWorkout.exercises[exIdx]) {
-          mutator(currentWorkout.exercises[exIdx]);
-        }
+        try {
+          const pool = loadSwapPool();
+          const entry = Array.isArray(pool[menuId]) ? pool[menuId].find(c => c && c.name === exerciseName) : null;
+          if (entry) {
+            mutator(entry);
+            saveSwapPool(pool);
+          }
+        } catch (e) { /* noop */ }
         return;
       }
       // 今回だけ追加した種目は実施中メニューに存在しない。ここで書くと
@@ -24917,6 +24947,9 @@
           // 種類(machineKind)は保持
           const mk = ex.machineKind || (existIdx >= 0 && cands[existIdx] && cands[existIdx].machineKind);
           if (mk) updated.machineKind = mk;
+          // 位置は保持
+          const pl = existIdx >= 0 && cands[existIdx] ? cands[existIdx].positionList : null;
+          if (Array.isArray(pl) && pl.length > 0) updated.positionList = pl.map(p => ({ ...p }));
           if (existIdx >= 0) cands[existIdx] = updated;
           else cands.push(updated);
         }
@@ -25160,6 +25193,11 @@
           // 種類(machineKind)は保持（ウェイトスタック設定が消えるのを防ぐ）
           const mk = ex.machineKind || (existingIdx >= 0 && candidates[existingIdx] && candidates[existingIdx].machineKind);
           if (mk) updated.machineKind = mk;
+          // 位置は保持（今回のワークアウトで付けた位置を優先）
+          const pl = (Array.isArray(ex.positionList) && ex.positionList.length > 0)
+            ? ex.positionList
+            : (existingIdx >= 0 && candidates[existingIdx] ? candidates[existingIdx].positionList : null);
+          if (Array.isArray(pl) && pl.length > 0) updated.positionList = pl.map(p => ({ ...p }));
           if (existingIdx >= 0) {
             candidates[existingIdx] = updated;
           } else {
