@@ -416,9 +416,9 @@
   .quick-col-grid { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
   .quick-col-grid .ex-form-input { padding: 10px 8px; }
   /* 時間：行ごとの単位と刻み（行名｜単位｜刻み） */
-  .quick-time-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; margin-top: 4px; }
-  .quick-time-grid .quick-field-label { margin: 6px 0 0; }
-  .quick-time-grid .ex-form-input { padding: 8px 8px; }
+  .quick-time-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; }
+  .quick-time-grid .ex-form-input { padding: 10px 2px; }
+  .quick-time-input { text-align: center; font-family: var(--font-mono); font-weight: 700; letter-spacing: 0; }
   .quick-time-name { font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; padding-right: 4px; }
   .quick-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
   .quick-check input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
@@ -12404,6 +12404,8 @@
   // 単発トレッドミル：行が切り替わる前の待ち時間（秒）。0＝なし
   const QUICK_GAP_SECS = [0, 3, 5, 10, 15, 20, 30, 45, 60];
   const QUICK_GAP_DEFAULT = 10;
+  // 編集の 00:00 の欄で入力できる上限（99:99 ＝ 99分＋99秒）
+  const QUICK_TIME_MAX_SEC = 99 * 60 + 99;
   // 単発トレッドミル：自動進行の状態（開始〜完了）。null＝まだ開始していない
   //   { steps:[{kind:'phase'|'gap', phase, set, sec}], idx, sets, running, startMs, accMs, handle, done }
   let oneOffSeq = null;
@@ -12869,25 +12871,29 @@
     const colBlock = (kind, no) => {
       const c = oneOffCol(kind);
       const d = QUICK_COL_DEFAULTS[kind];
-      // 時間：名前は共通、単位（分／秒）と刻みは 準備・本番・休憩・終了 の行ごとに選ぶ
+      // 時間：名前と「切り替えの間」、その下に 準備・本番・調整・休憩 の時間を横並びで置く。
+      // 時間はどれも 00:00 の欄に数字を直接入力する（上限 99:99）
       if (kind === 'time') {
-        const stepLabel = { 5: '5秒', 10: '10秒', 30: '30秒', 60: '1分', 300: '5分' };
-        const timeRows = QUICK_TIME_ROWS.map(r => {
-          const cur = oneOffTimeStepSec(r[0]);
+        const exNow = workoutSession.exercises && workoutSession.exercises[0];
+        const timeInput = (id, sec) =>
+          `<input type="text" class="ex-form-input quick-time-input" id="${id}" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${quickTimeFmt(sec)}" onfocus="quickTimeFocus(this)" oninput="quickTimeInput(this, event)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">`;
+        const timeCells = QUICK_TIME_ROWS.map(r => {
           // 「表示する行」でチェックを外している行は、ここにも出さない（本番は常に出す）
           const rowOff = (r[0] !== 'main' && oneOffHidden(r[0])) ? ' style="display:none"' : '';
-          const stOpts = QUICK_TIME_STEP_SECS.map(st => `<option value="${st}"${cur === st ? ' selected' : ''}>${stepLabel[st]}</option>`).join('');
           return `
-          <div class="quick-time-name qv-trow-${r[0]}"${rowOff}>${r[1]}</div>
-          <select class="ex-form-input qv-trow-${r[0]}" id="qv-ts-${r[0]}"${rowOff}>${stOpts}</select>`;
+          <div class="qv-trow-${r[0]}"${rowOff}><div class="quick-field-label">${r[1]}</div>${timeInput('qv-t-' + r[0], hiitPhaseValue(exNow, r[0], 'time'))}</div>`;
         }).join('');
+        const gapCell = type === 'hiit'
+          ? `<div><div class="quick-field-label">切り替えの間</div>${timeInput('qv-gap', oneOffGapSec())}</div>`
+          : '';
         return `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-${kind}"${oneOffHidden(kind) ? '' : ' checked'}><span>項目${no}（初期名：${d.name}）を表示する</span></label>
-        <div class="quick-field-label">名前</div>
-        <input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}">
-        <div class="quick-time-grid">
-          <div></div><div class="quick-field-label">時間を選ぶ時の刻み</div>${timeRows}
+        <div class="quick-col-grid">
+          <div><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>
+          ${gapCell}
+        </div>
+        <div class="quick-time-grid">${timeCells}
         </div>
       </div>`;
       }
@@ -12907,8 +12913,6 @@
     const timerCheck = type === 'hiit' ? `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-timer"${oneOffHidden('timer') ? '' : ' checked'}><span>セットを繰り返す（外すと1回だけ行います）</span></label>
-        <div class="quick-field-label">切り替えの間（次の行に移る前の待ち時間）</div>
-        <select class="ex-form-input" id="qv-gap">${QUICK_GAP_SECS.map(g => `<option value="${g}"${oneOffGapSec() === g ? ' selected' : ''}>${g === 0 ? 'なし（すぐ次へ）' : g + '秒'}</option>`).join('')}</select>
       </div>` : '';
     const rowChecks = (type === 'hiit' || type === 'cardio') ? `
       <div class="quick-field-label">表示する行（本番は常に表示）</div>
@@ -12922,7 +12926,7 @@
       ${colBlock('time', 1)}
       ${colBlock('incline', 2)}
       ${colBlock('speed', 3)}
-      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は 00:00 の形で表示します。開始を押すと、準備から順に自動でカウントダウンします。</p>
+      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は 00:00 の欄に数字を入力します（上限 99:99）。「切り替えの間」は次の行に移る前の待ち時間で、00:00 ならすぐ次へ進みます。00:00 にした行は飛ばします。</p>
       ${rowChecks}
       <div class="modal-actions">
         <button class="modal-btn" onclick="closeQuickModal()">キャンセル</button>
@@ -12984,19 +12988,38 @@
     }
     // セットとカウントダウンの段（トレッドミルの型だけ）
     if (type === 'hiit' && !checked('qv-show-timer')) view.hide.timer = true;
-    // 時間：行ごとの単位（分／秒）と刻み。初期値と同じものは保存しない
-    const timeRows = {};
-    QUICK_TIME_ROWS.forEach(r => {
-      const st = parseInt(val('qv-ts-' + r[0]), 10);
-      const stepSec = QUICK_TIME_STEP_SECS.indexOf(st) !== -1 ? st : oneOffTimeStepSec(r[0]);
-      if (stepSec !== oneOffTimeStepDefault(r[0])) timeRows[r[0]] = { stepSec: stepSec };
-    });
-    if (Object.keys(timeRows).length) view.timeRows = timeRows;
-    // 切り替えの間（初期値と同じなら保存しない）
+    // 表の時間を選ぶ時の刻み（以前の設定）はそのまま引き継ぐ
+    const oldTimeRows = oneOffView().timeRows;
+    if (oldTimeRows && typeof oldTimeRows === 'object' && Object.keys(oldTimeRows).length) view.timeRows = quickClone(oldTimeRows);
+    // 時間（00:00 の欄）：行ごとの時間と、切り替えの間。形が崩れている時は保存しない
+    const newTimes = {};
+    let timeBad = false;
     if (type === 'hiit') {
-      const gap = parseInt(val('qv-gap'), 10);
-      const gapSec = QUICK_GAP_SECS.indexOf(gap) !== -1 ? gap : oneOffGapSec();
-      if (gapSec !== QUICK_GAP_DEFAULT) view.gapSec = gapSec;
+      QUICK_TIME_ROWS.forEach(r => {
+        const el = document.getElementById('qv-t-' + r[0]);
+        if (!el) return;
+        const sec = quickTimeParse(el.value);
+        if (sec == null) timeBad = true; else newTimes[r[0]] = sec;
+      });
+      const gapEl = document.getElementById('qv-gap');
+      if (gapEl) {
+        const gapSec = quickTimeParse(gapEl.value);
+        if (gapSec == null) timeBad = true;
+        else if (gapSec !== QUICK_GAP_DEFAULT) view.gapSec = gapSec;
+      } else if (oneOffGapSec() !== QUICK_GAP_DEFAULT) {
+        view.gapSec = oneOffGapSec();
+      }
+      if (timeBad) { toast('時間は 00:00 の形で入力してください'); return; }
+      const exT = workoutSession.exercises && workoutSession.exercises[0];
+      if (exT && exT.protocol) {
+        Object.keys(newTimes).forEach(k => {
+          const sec = newTimes[k];
+          if (k === 'main') exT.roundTargetSec = sec;
+          else if (k === 'rest') exT.protocol.restSec = sec;
+          else if (k === 'prep') { exT.protocol.prepSec = sec; exT.protocol.prepMin = sec / 60; }
+          else { exT.protocol.cooldownSec = sec; exT.protocol.cooldownMin = sec / 60; }
+        });
+      }
     }
     // 段を隠す時は、動いているカウントダウンやアラートを止めておく（見えないまま鳴り続けないように）
     if (view.hide.timer) {
@@ -16017,7 +16040,57 @@
   }
   function oneOffGapSec() {
     const v = oneOffView().gapSec;
-    return QUICK_GAP_SECS.indexOf(v) !== -1 ? v : QUICK_GAP_DEFAULT;
+    return (typeof v === 'number' && isFinite(v) && v >= 0 && v <= QUICK_TIME_MAX_SEC) ? Math.round(v) : QUICK_GAP_DEFAULT;
+  }
+  // 編集の 00:00 の欄：秒 → 表示。99分を超える分は秒の側に寄せて 99:99 までで表す
+  function quickTimeFmt(sec) {
+    let n = Math.max(0, Math.min(QUICK_TIME_MAX_SEC, Math.round(Number(sec) || 0)));
+    let mm = Math.floor(n / 60);
+    let ss = n % 60;
+    if (mm > 99) { ss += (mm - 99) * 60; mm = 99; }
+    return String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0');
+  }
+  // 編集の 00:00 の欄：表示 → 秒（分・秒とも 0〜99）。形が崩れていれば null
+  function quickTimeParse(str) {
+    const m = String(str == null ? '' : str).normalize('NFKC').trim().match(/^(\d{1,2}):(\d{1,2})$/);
+    if (!m) return null;
+    return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
+  }
+  // 編集の 00:00 の欄の入力。カーソルの位置には頼らず、打った数字を自前で覚えて右から詰める。
+  //   タップした直後の最初の数字で、前の値を捨てて入れ直す（例：5 → 00:05、続けて 3、0 → 05:30）
+  //   削除キーは最後の1桁を消す。貼り付けなどは、欄の中の数字の末尾4桁を使う
+  function quickTimeDigits(v) {
+    return String(v == null ? '' : v).normalize('NFKC').replace(/\D/g, '');
+  }
+  function quickTimeFocus(el) {
+    if (!el) return;
+    el.dataset.buf = quickTimeDigits(el.value).replace(/^0+/, '');
+    el.dataset.fresh = '1';
+    setTimeout(() => { try { el.setSelectionRange(0, el.value.length); } catch (e) { /* noop */ } }, 0);
+  }
+  function quickTimeInput(el, ev) {
+    if (!el) return;
+    const type = ev && ev.inputType;
+    const typed = ev && ev.data != null ? quickTimeDigits(ev.data) : '';
+    let buf = el.dataset.buf != null ? el.dataset.buf : quickTimeDigits(el.value).replace(/^0+/, '');
+    if (type === 'insertText' || type === 'insertCompositionText') {
+      if (typed !== '') {
+        if (el.dataset.fresh === '1') buf = '';
+        buf = (buf + typed).slice(-4);
+        el.dataset.fresh = '';
+      }
+      // 数字以外が打たれた時は何も変えない（下で元の形に戻す）
+    } else if (type === 'deleteContentBackward' || type === 'deleteContentForward') {
+      buf = el.dataset.fresh === '1' ? '' : buf.slice(0, -1);
+      el.dataset.fresh = '';
+    } else {
+      buf = quickTimeDigits(el.value).slice(-4).replace(/^0+/, '');
+      el.dataset.fresh = '';
+    }
+    el.dataset.buf = buf;
+    const d = buf.padStart(4, '0');
+    el.value = d.slice(0, 2) + ':' + d.slice(2);
+    try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* noop */ }
   }
   function oneOffTimeStepDefault(phase) {
     return (phase === 'main' || phase === 'rest') ? 10 : 60;
@@ -16173,7 +16246,7 @@
     const ex = workoutSession.exercises && workoutSession.exercises[0];
     if (!ex || !ex.protocol) return;
     const steps = oneOffSeqBuild(ex);
-    if (!steps.length) return;
+    if (!steps.length) { toast('時間が 00:00 の行だけです。編集で時間を入れてください'); return; }
     // 音はこのタップをきっかけに鳴らせるようにしておく
     try { const ctx = getAudioCtx(); if (ctx && ctx.state === 'suspended') ctx.resume(); } catch (e) { /* noop */ }
     try { stopInterval(); } catch (e) { /* noop */ }
