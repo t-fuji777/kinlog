@@ -423,7 +423,6 @@
   .quick-gap-sub { font-size: 11px; color: var(--text-3); }
   .quick-gap-row .ex-form-input { flex: 0 0 auto; width: 96px; padding: 10px 2px; text-align: center; text-align-last: center; }
   .quick-time-input { text-align: center; font-family: var(--font-mono); font-weight: 700; letter-spacing: 0; }
-  .quick-time-name { font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; padding-right: 4px; }
   .quick-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
   .quick-check input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); flex-shrink: 0; }
   .quick-row-checks { display: flex; gap: 18px; flex-wrap: wrap; }
@@ -4312,11 +4311,6 @@
     color: var(--accent-text);
     border-color: var(--accent-border);
     box-shadow: 0 0 0 2px rgba(255, 90, 31, 0.2);
-  }
-  .position-item.used {
-    opacity: 0.3;
-    cursor: not-allowed;
-    pointer-events: none;
   }
   .position-section-title {
     font-family: var(--font-mono);
@@ -12400,13 +12394,9 @@
   const QUICK_COL_STEPS = [0.1, 0.5, 1];
   // 時間の刻み（行ごと。その行の単位＝分または秒での刻み）
   const QUICK_TIME_STEPS = [0.5, 1, 5, 10];
-  const QUICK_TIME_ROWS = [['prep', '準備'], ['main', '本番'], ['rest', '調整'], ['cool', '休憩']];
   // テストモード中のボタン一覧（端末には保存しない。テストモード終了で破棄）
   let adminQuickButtons = null;
-  // 単発トレッドミル：行の時間を選ぶ時の刻み（秒）。初期は 本番・調整＝10秒、準備・休憩＝1分
-  const QUICK_TIME_STEP_SECS = [5, 10, 30, 60, 300];
-  // 単発トレッドミル：行が切り替わる前の待ち時間（秒）。0＝なし
-  const QUICK_GAP_SECS = [0, 3, 5, 10, 15, 20, 30, 45, 60];
+  // 単発トレッドミル：行が切り替わる前の待ち時間（秒）の初期値。0＝なし
   const QUICK_GAP_DEFAULT = 10;
   // 切り替えの間で選べる上限（秒）。0〜20秒を1秒刻みで選ぶ
   const QUICK_GAP_MAX_SEC = 20;
@@ -12965,7 +12955,7 @@
       const cfg = {};
       const name = val('qv-name-' + kind).replace(/\s+/g, ' ').trim().slice(0, 6);
       if (name && name !== d.name) cfg.name = name;
-      // 時間は名前だけ（単位と刻みは行ごとに下でまとめて読む）
+      // 時間は名前だけ（時間そのものは表の 00:00 から変える）
       if (kind !== 'time') {
         const unit = val('qv-unit-' + kind).replace(/\s+/g, ' ').trim().slice(0, 5);
         const step = parseFloat(val('qv-step-' + kind));
@@ -18361,7 +18351,7 @@
       // 単発HIITの表（準備・本番・休憩・終了）の値
       const { exIdx, phase, kind } = pickerContext;
       closePicker();
-      // 時間はピッカーでは整数（分または秒）で選ぶので、秒に戻して反映する
+      // 時間はピッカーで秒（00:00 表記）のまま選ぶ
       setHiitPhaseValue(exIdx, phase, kind, kind === 'time' ? hiitTimePickToSec(phase, val) : val);
       return;
     } else if (pickerContext.type === 'hiit') {
@@ -22538,7 +22528,7 @@
   // 連続して変更検出された場合のキュー（例：マックスセット直後に通常セット完了など）
   let defaultUpdateQueue = [];
   // 「変更しない」を押した重量を記憶（種目ごと、通常/MAX別）
-  // キー: `${exIdx}:${isMax ? 'max' : 'normal'}`、値: 拒否した重量(number)
+  // キー: 種目名と代替元で作る（declineKeyFor）。値: 拒否した重量(number)
   // 同じ重量なら再確認しない。拒否済み重量より高ければ再確認する。
   let declinedDefaultWeights = {};
   function declineKeyFor(exIdx, isMax) {
