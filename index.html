@@ -416,7 +416,7 @@
   .quick-col-grid { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
   .quick-col-grid .ex-form-input { padding: 10px 8px; }
   /* 時間：行ごとの単位と刻み（行名｜単位｜刻み） */
-  .quick-time-grid { display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px 8px; align-items: center; margin-top: 4px; }
+  .quick-time-grid { display: grid; grid-template-columns: auto 1fr; gap: 6px 8px; align-items: center; margin-top: 4px; }
   .quick-time-grid .quick-field-label { margin: 6px 0 0; }
   .quick-time-grid .ex-form-input { padding: 8px 8px; }
   .quick-time-name { font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; padding-right: 4px; }
@@ -5269,6 +5269,121 @@
     appearance: none;
   }
   .oneoff-pos-btn:active { background: var(--bg-3); color: var(--text); transform: scale(0.96); }
+  /* ===== 単発トレッドミル：自動進行の画面 ===== */
+  /* インターバル枠は出さず、同じ場所に「いま動いている行」の大きい表示を出す。
+     以前の下段（⇅・編集・開始/完了）は使わない（表の下に置き直した） */
+  body.oneoff-hiit #intervalTimerBox { display: none !important; }
+  body.oneoff-hiit #exerciseList .hiit-judge-row.full-width { display: none !important; }
+  #seqBox .timer-label {
+    font-family: var(--font-body);
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: var(--text-2);
+    text-transform: none;
+  }
+  #seqBox.is-gap .timer-label, #seqBox.is-gap .timer-value { color: var(--accent); }
+  #seqBox.is-gap { border-color: var(--accent); }
+  #seqBox:has(.timer-value.active) { border-color: var(--ok); }
+  #seqBox:has(.timer-value.active) .timer-label { color: var(--ok); }
+  #seqBox:has(.timer-value.paused) { border-color: var(--warn); }
+  #seqBox:has(.timer-value.paused) .timer-label { color: var(--warn); }
+  /* 表：時間は広め・00:00 表記・単位なし。動いている行は緑、止めている行は赤、次に始まる行はテーマ色 */
+  .hiit-plan-val.is-time { font-size: 16px; letter-spacing: 0.5px; margin-right: 5px; width: calc(100% - 5px); }
+  .hiit-plan-val.is-time.is-lastcol { margin-right: 0; width: 100%; }
+  .hiit-plan-name.is-active { color: var(--ok); }
+  .hiit-plan-val.is-active { border-color: var(--ok); color: var(--ok); background: var(--ok-dim); }
+  .hiit-plan-name.is-paused { color: var(--warn); }
+  .hiit-plan-val.is-paused { border-color: var(--warn); color: var(--warn); }
+  .hiit-plan-name.is-next { color: var(--accent); }
+  .hiit-plan-val.is-next { border-color: var(--accent); color: var(--accent); }
+  /* セット・編集・⇅ の段 */
+  .seq-set-row { display: flex; gap: 6px; align-items: stretch; margin-bottom: 6px; }
+  .seq-set-row.no-set .oneoff-pos-btn { flex: 1 1 0; padding: 0; }
+  .oneoff-pos-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+  .oneoff-pos-btn:disabled:active { transform: none; background: var(--bg-2); }
+  .seq-set-box {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 56px;
+    box-sizing: border-box;
+    padding: 6px 12px 8px;
+    background: var(--bg-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+  }
+  .seq-set-box.is-done { border-color: var(--ok); background: var(--ok-dim); }
+  .seq-set-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .seq-set-label { font-size: 12px; font-weight: 700; color: var(--text-2); letter-spacing: 1px; }
+  .seq-set-num { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); }
+  .seq-set-cur { font-size: 24px; font-weight: 800; color: var(--text); line-height: 1; }
+  .seq-set-box.is-done .seq-set-cur { color: var(--ok); }
+  .seq-set-sep { font-size: 14px; font-weight: 600; color: var(--text-3); }
+  .seq-set-total {
+    margin: 0;
+    padding: 3px 10px;
+    min-height: 0;
+    background: var(--bg-3);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.15;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .seq-set-total:disabled { cursor: default; opacity: 1; }
+  .seq-set-bar { display: flex; gap: 3px; height: 5px; }
+  .seq-set-seg { flex: 1 1 0; min-width: 0; border-radius: 3px; background: var(--bg-3); }
+  .seq-set-seg.is-done { background: var(--ok); }
+  .seq-set-seg.is-cur { background: var(--accent); }
+  /* 開始・一時停止・再開（端から端まで）。止めている時と完了後は左にリセット */
+  .seq-main-row { display: flex; gap: 6px; }
+  .seq-main-btn {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 56px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--accent-border);
+    background: var(--accent);
+    color: var(--accent-text);
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    cursor: pointer;
+    transition: transform 0.15s;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .seq-main-btn:active { transform: scale(0.98); }
+  .seq-main-btn.is-pause { background: var(--bg-2); border-color: var(--border); color: var(--text); }
+  .seq-main-btn.is-done { background: var(--ok-dim); border-color: var(--ok); color: var(--ok); cursor: default; }
+  .seq-main-btn.is-done:active { transform: none; }
+  .seq-reset-btn {
+    flex: 0 0 auto;
+    min-width: 88px;
+    min-height: 56px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--warn);
+    background: transparent;
+    color: var(--warn);
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    -webkit-appearance: none;
+    appearance: none;
+  }
+  .seq-reset-btn:active { background: var(--warn); color: #fff; }
   /* 単発: 内容全体（インターバル＋カード＋タイマー）を上/真ん中/下に配置 */
   body.oneoff-workout #screen-workout.active {
     display: flex;
@@ -12205,6 +12320,8 @@
 
   // 種目内タイマー（core / HIIT round / HIIT simple）を全停止＋state破棄
   function stopAllExerciseTimers() {
+    // 単発トレッドミルの自動進行も止めて捨てる
+    try { oneOffSeqClear(); } catch (e) { /* noop */ }
     const tables = [
       (typeof coreTimers === 'object' ? coreTimers : null),
       (typeof hiitRoundTimers === 'object' ? hiitRoundTimers : null),
@@ -12280,6 +12397,15 @@
   const QUICK_TIME_ROWS = [['prep', '準備'], ['main', '本番'], ['rest', '調整'], ['cool', '休憩']];
   // テストモード中のボタン一覧（端末には保存しない。テストモード終了で破棄）
   let adminQuickButtons = null;
+  // 単発トレッドミル：行の時間を選ぶ時の刻み（秒）。初期は 本番・調整＝10秒、準備・休憩＝1分
+  const QUICK_TIME_STEP_SECS = [5, 10, 30, 60, 300];
+  // 単発トレッドミル：行が切り替わる前の待ち時間（秒）。0＝なし
+  const QUICK_GAP_SECS = [0, 3, 5, 10, 15, 20, 30, 45, 60];
+  const QUICK_GAP_DEFAULT = 10;
+  // 単発トレッドミル：自動進行の状態（開始〜完了）。null＝まだ開始していない
+  //   { steps:[{kind:'phase'|'gap', phase, set, sec}], idx, sets, running, startMs, accMs, handle, done }
+  let oneOffSeq = null;
+  let oneOffWakeLock = null;
   function quickClone(v) {
     try { return JSON.parse(JSON.stringify(v)); } catch (e) { return null; }
   }
@@ -12721,6 +12847,8 @@
     if (!workoutSession || !workoutSession.oneOff) return;
     const type = workoutSession.oneOffType;
     if (type !== 'hiit' && type !== 'cardio' && type !== 'other') return;
+    // トレッドミル：開始した後は編集できない（行の並びが変わると進み具合が合わなくなるため）
+    if (type === 'hiit' && oneOffSeq) { toast('リセットしてから編集してください'); return; }
     quickModalCtx = { kind: 'view', type };
     if (type === 'other') {
       // その他：動画などのURLを貼る（YouTubeはアプリ内の小窓で再生、それ以外はブラウザで開く）
@@ -12740,16 +12868,14 @@
       const d = QUICK_COL_DEFAULTS[kind];
       // 時間：名前は共通、単位（分／秒）と刻みは 準備・本番・休憩・終了 の行ごとに選ぶ
       if (kind === 'time') {
+        const stepLabel = { 5: '5秒', 10: '10秒', 30: '30秒', 60: '1分', 300: '5分' };
         const timeRows = QUICK_TIME_ROWS.map(r => {
-          const tr = oneOffTimeRow(r[0]);
+          const cur = oneOffTimeStepSec(r[0]);
           // 「表示する行」でチェックを外している行は、ここにも出さない（本番は常に出す）
           const rowOff = (r[0] !== 'main' && oneOffHidden(r[0])) ? ' style="display:none"' : '';
-          const unitOpts = `<option value="min"${tr.unit === 'min' ? ' selected' : ''}>分</option><option value="sec"${tr.unit === 'sec' ? ' selected' : ''}>秒</option>`;
-          const stOpts = [`<option value=""${tr.step == null ? ' selected' : ''}>標準</option>`]
-            .concat(QUICK_TIME_STEPS.map(st => `<option value="${st}"${tr.step === st ? ' selected' : ''}>${st}</option>`)).join('');
+          const stOpts = QUICK_TIME_STEP_SECS.map(st => `<option value="${st}"${cur === st ? ' selected' : ''}>${stepLabel[st]}</option>`).join('');
           return `
           <div class="quick-time-name qv-trow-${r[0]}"${rowOff}>${r[1]}</div>
-          <select class="ex-form-input qv-trow-${r[0]}" id="qv-tu-${r[0]}"${rowOff}>${unitOpts}</select>
           <select class="ex-form-input qv-trow-${r[0]}" id="qv-ts-${r[0]}"${rowOff}>${stOpts}</select>`;
         }).join('');
         return `
@@ -12758,7 +12884,7 @@
         <div class="quick-field-label">名前</div>
         <input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}">
         <div class="quick-time-grid">
-          <div></div><div class="quick-field-label">単位</div><div class="quick-field-label">刻み</div>${timeRows}
+          <div></div><div class="quick-field-label">時間を選ぶ時の刻み</div>${timeRows}
         </div>
       </div>`;
       }
@@ -12777,7 +12903,9 @@
     // セットとカウントダウンの段（トレッドミルの型）。下まで送らなくても見つかるよう、一番上に置く
     const timerCheck = type === 'hiit' ? `
       <div class="quick-col-block">
-        <label class="quick-check"><input type="checkbox" id="qv-show-timer"${oneOffHidden('timer') ? '' : ' checked'}><span>セットとカウントダウンを表示する</span></label>
+        <label class="quick-check"><input type="checkbox" id="qv-show-timer"${oneOffHidden('timer') ? '' : ' checked'}><span>セットを繰り返す（外すと1回だけ行います）</span></label>
+        <div class="quick-field-label">切り替えの間（次の行に移る前の待ち時間）</div>
+        <select class="ex-form-input" id="qv-gap">${QUICK_GAP_SECS.map(g => `<option value="${g}"${oneOffGapSec() === g ? ' selected' : ''}>${g === 0 ? 'なし（すぐ次へ）' : g + '秒'}</option>`).join('')}</select>
       </div>` : '';
     const rowChecks = (type === 'hiit' || type === 'cardio') ? `
       <div class="quick-field-label">表示する行（本番は常に表示）</div>
@@ -12791,7 +12919,7 @@
       ${colBlock('time', 1)}
       ${colBlock('incline', 2)}
       ${colBlock('speed', 3)}
-      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は、行ごとに分・秒と刻みを選べます。単位を変えても数値は換算して残ります。</p>
+      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は 00:00 の形で表示します。開始を押すと、準備から順に自動でカウントダウンします。</p>
       ${rowChecks}
       <div class="modal-actions">
         <button class="modal-btn" onclick="closeQuickModal()">キャンセル</button>
@@ -12856,22 +12984,24 @@
     // 時間：行ごとの単位（分／秒）と刻み。初期値と同じものは保存しない
     const timeRows = {};
     QUICK_TIME_ROWS.forEach(r => {
-      const cur = oneOffTimeRow(r[0]);
-      const cfg = {};
-      const u = val('qv-tu-' + r[0]);
-      const st = parseFloat(val('qv-ts-' + r[0]));
-      if ((u === 'min' || u === 'sec') && u !== cur.defUnit) cfg.unit = u;
-      if (QUICK_TIME_STEPS.indexOf(st) !== -1) cfg.step = st;
-      if (Object.keys(cfg).length) timeRows[r[0]] = cfg;
+      const st = parseInt(val('qv-ts-' + r[0]), 10);
+      const stepSec = QUICK_TIME_STEP_SECS.indexOf(st) !== -1 ? st : oneOffTimeStepSec(r[0]);
+      if (stepSec !== oneOffTimeStepDefault(r[0])) timeRows[r[0]] = { stepSec: stepSec };
     });
     if (Object.keys(timeRows).length) view.timeRows = timeRows;
+    // 切り替えの間（初期値と同じなら保存しない）
+    if (type === 'hiit') {
+      const gap = parseInt(val('qv-gap'), 10);
+      const gapSec = QUICK_GAP_SECS.indexOf(gap) !== -1 ? gap : oneOffGapSec();
+      if (gapSec !== QUICK_GAP_DEFAULT) view.gapSec = gapSec;
+    }
     // 段を隠す時は、動いているカウントダウンやアラートを止めておく（見えないまま鳴り続けないように）
     if (view.hide.timer) {
       try { redoHiitRound(0); } catch (e) { /* noop */ }
       try { if (typeof stopNotifyLoop === 'function') stopNotifyLoop(); } catch (e) { /* noop */ }
     }
     workoutSession.oneOffView = view;
-    document.body.classList.toggle('oneoff-hiit', type === 'hiit' && !view.hide.timer);
+    document.body.classList.toggle('oneoff-hiit', type === 'hiit');
     saveOneOffSettings();
     closeQuickModal();
     renderExerciseList();
@@ -12917,7 +13047,7 @@
   function applyWorkoutChrome() {
     const oneOff = !!(workoutSession && workoutSession.oneOff);
     document.body.classList.toggle('oneoff-workout', oneOff);
-    document.body.classList.toggle('oneoff-hiit', oneOff && workoutSession.oneOffType === 'hiit' && !oneOffHidden('timer'));
+    document.body.classList.toggle('oneoff-hiit', oneOff && workoutSession.oneOffType === 'hiit');
     if (oneOff) { applyOneOffPosition(); }
     else { document.body.classList.remove('oneoff-pos-top', 'oneoff-pos-middle', 'oneoff-pos-bottom'); }
     const sticky = document.querySelector('.workout-sticky-top');
@@ -12954,6 +13084,21 @@
       if (intervalSlot) intervalSlot.style.display = 'none';
       if (timerSlot) timerSlot.style.display = 'none';
     }
+    // 単発トレッドミル：インターバル枠の代わりに「いま動いている行の名前と残り時間」を大きく出す
+    // （インターバル枠そのものは CSS で隠す）
+    let seqBox = document.getElementById('seqBox');
+    if (oneOff && workoutSession.oneOffType === 'hiit') {
+      if (!seqBox) {
+        seqBox = document.createElement('div');
+        seqBox.id = 'seqBox';
+        seqBox.className = 'timer-box seq-box';
+        seqBox.innerHTML = '<div class="timer-label" id="seqLabel"></div><div class="timer-value" id="seqValue">00<span class="timer-colon">:</span>00</div>';
+      }
+      if (intervalSlot && seqBox.parentNode !== intervalSlot) intervalSlot.appendChild(seqBox);
+      oneOffSeqPaint();
+    } else if (seqBox) {
+      seqBox.remove();
+    }
   }
 
   function showScreen(name) {
@@ -12986,6 +13131,7 @@
         // 単発（その場限り）は記録を残さないので確認なしで離脱。設定は保存し、セッション・下書きはクリア
         if (typeof saveOneOffSettings === 'function') saveOneOffSettings();
         if (typeof clearWorkoutDraft === 'function') clearWorkoutDraft();
+        try { oneOffSeqClear(); } catch (e) { /* noop */ }
         workoutSession = {};
         stopElapsedTimer();
         stopInterval();
@@ -14420,6 +14566,7 @@
       ex.targetSets = savedOneOff.sets;
       ex.currentSets = savedOneOff.sets;
     }
+    try { oneOffSeqClear(); } catch (e) { /* noop */ }
     currentWorkout = null;            // メニュー非紐付け
     workoutSession = {
       menuId: null,
@@ -15741,9 +15888,9 @@
   function hiitTimeShown(phase, sec) {
     return oneOffTimeShown(phase, sec);
   }
-  // ピッカーで選んだ値（その行の単位）→ 保持する秒
+  // ピッカーで選んだ値（秒。00:00 表記で選ぶ）→ 保持する秒
   function hiitTimePickToSec(phase, val) {
-    return oneOffTimeToSec(phase, val);
+    return Math.max(1, Math.round(Number(val) || 0));
   }
   function hiitPhaseValue(ex, phase, kind) {
     const p = (ex && ex.protocol) || {};
@@ -15774,16 +15921,17 @@
       if (st && (st.running || st.completed)) return;
       if ((ex.setRecords || []).length >= (ex.protocol.rounds || 8)) return;
     }
+    // 開始した後は、時間は変えられない（リセットしてから変える）
+    if (kind === 'time' && oneOffSeq) return;
     let step, min, max, unit;
     if (kind === 'time') {
-      // 行ごとの単位（分／秒）と刻みに従う。標準の上限：本番＝180秒、休憩＝300秒、準備・終了＝15分
-      unit = hiitTimeUnit(phase);
-      // 標準の上限：本番＝秒なら300秒・分なら60分、休憩＝秒なら300秒・分なら15分、準備・終了＝15分
-      const tUnit = oneOffTimeRow(phase).unit;
-      const tCap = phase === 'main' ? (tUnit === 'min' ? 3600 : 300) : (phase === 'rest' ? (tUnit === 'min' ? 900 : 300) : 900);
-      // 今の値が上限より大きい時は、その値まで選べるようにする（開いて決定しただけで値が縮まないように）
-      const tr = oneOffTimeRange(phase, Math.max(tCap, Math.ceil((Number(hiitPhaseValue(ex, phase, 'time')) || 0) / 60) * 60));
-      step = tr.step; min = tr.min; max = tr.max;
+      // 00:00 表記で選ぶ。刻みは行ごとの設定（初期：本番・調整＝10秒、準備・休憩＝1分）。
+      // 上限は 10秒以下の刻みなら10分、それより粗い刻みなら60分。今の値がそれより長ければ、その値まで
+      unit = '';
+      step = oneOffTimeStepSec(phase);
+      min = step;
+      const tNow = Math.round(Number(hiitPhaseValue(ex, phase, 'time')) || 0);
+      max = Math.max(step <= 10 ? 600 : 3600, Math.ceil(tNow / step) * step);
     } else {
       // 傾斜・速度：名前・単位・刻みは単発ボタンごとに変えられる。刻みが「標準」なら従来の範囲
       const col = oneOffCol(kind);
@@ -15793,13 +15941,13 @@
       else { step = 0.1; min = 1; max = 20; }
     }
     let current = hiitPhaseValue(ex, phase, kind);
-    if (kind === 'time') current = hiitTimeShown(phase, current);
+    if (kind === 'time') current = Math.round(current / step) * step;
     if (current < min) current = min;
     if (current > max) current = max;
     pickerContext = { type: 'hiitPhase', exIdx: idx, phase, kind, step, min, max };
     document.getElementById('pickerTitle').textContent = ph.label + '：' + oneOffCol(kind).name;
     document.getElementById('pickerUnit').textContent = unit;
-    showPicker(current, step, min, max);
+    showPicker(current, step, min, max, kind === 'time' ? 'time' : undefined);
   }
   // val：時間は秒、傾斜・速度はそのままの数値
   function setHiitPhaseValue(idx, phase, kind, val) {
@@ -15829,6 +15977,277 @@
     }
     renderExerciseList();
   }
+
+  // ========== 単発トレッドミル：自動進行 ==========
+  // 開始を押すと、準備 →［本番 → 調整 → 休憩］× セット数 の順に、各行の時間をカウントダウンしていく。
+  // 行が切り替わる前には「切り替えの間」を挟む（編集で秒数を変更。0 ならすぐ次へ）。
+  // 非表示にした行は飛ばす。セットを使わない設定（hide.timer）の時は1回だけ行う。
+  function oneOffSeqActive() {
+    return !!(workoutSession && workoutSession.oneOff && workoutSession.oneOffType === 'hiit');
+  }
+  function oneOffSeqSets(ex) {
+    if (oneOffHidden('timer')) return 1;
+    const n = Math.round(Number(ex && ex.protocol && ex.protocol.rounds) || 8);
+    return Math.max(1, Math.min(99, n));
+  }
+  function oneOffGapSec() {
+    const v = oneOffView().gapSec;
+    return QUICK_GAP_SECS.indexOf(v) !== -1 ? v : QUICK_GAP_DEFAULT;
+  }
+  function oneOffTimeStepDefault(phase) {
+    return (phase === 'main' || phase === 'rest') ? 10 : 60;
+  }
+  // 行の時間を選ぶ時の刻み（秒）。以前の「単位＋刻み」の設定からも読み替える
+  function oneOffTimeStepSec(phase) {
+    const rows = oneOffView().timeRows;
+    const r = (rows && typeof rows === 'object' && rows[phase] && typeof rows[phase] === 'object') ? rows[phase] : {};
+    if (QUICK_TIME_STEP_SECS.indexOf(r.stepSec) !== -1) return r.stepSec;
+    const old = oneOffTimeRow(phase);
+    if (old.step) {
+      const sec = old.unit === 'sec' ? old.step : old.step * 60;
+      // いちばん近い選択肢へ
+      return QUICK_TIME_STEP_SECS.reduce((a, b) => Math.abs(b - sec) < Math.abs(a - sec) ? b : a);
+    }
+    if (old.unit !== old.defUnit) return old.unit === 'sec' ? 10 : 60;
+    return oneOffTimeStepDefault(phase);
+  }
+  function oneOffSeqBuild(ex) {
+    const vis = HIIT_PHASES.filter(ph => ph.key === 'main' || !oneOffHidden(ph.key)).map(ph => ph.key);
+    const sets = oneOffSeqSets(ex);
+    const order = [];
+    if (vis.indexOf('prep') !== -1) order.push({ phase: 'prep', set: 0 });
+    for (let st = 1; st <= sets; st++) {
+      ['main', 'rest', 'cool'].forEach(k => { if (vis.indexOf(k) !== -1) order.push({ phase: k, set: st }); });
+    }
+    const gap = oneOffGapSec();
+    const steps = [];
+    order.forEach((o, i) => {
+      if (i > 0 && gap > 0) steps.push({ kind: 'gap', phase: o.phase, set: o.set, sec: gap });
+      steps.push({ kind: 'phase', phase: o.phase, set: o.set, sec: Math.max(1, Math.round(Number(hiitPhaseValue(ex, o.phase, 'time')) || 0)) });
+    });
+    return steps;
+  }
+  function oneOffSeqElapsedMs(q) {
+    return q.accMs + (q.running ? (Date.now() - q.startMs) : 0);
+  }
+  // 画面に出す内容をまとめる
+  function oneOffSeqInfo(ex) {
+    const q = oneOffSeq;
+    if (!q) {
+      const sets = oneOffSeqSets(ex);
+      const first = oneOffSeqBuild(ex)[0] || null;
+      return { started: false, running: false, done: false, step: null, first: first, remainSec: first ? first.sec : 0, sets: sets, curSet: 0, doneSets: 0 };
+    }
+    if (q.done || q.idx >= q.steps.length) {
+      return { started: true, running: false, done: true, step: null, first: null, remainSec: 0, sets: q.sets, curSet: q.sets, doneSets: q.sets };
+    }
+    const step = q.steps[q.idx];
+    const remainSec = Math.max(0, Math.ceil((step.sec * 1000 - oneOffSeqElapsedMs(q)) / 1000));
+    return { started: true, running: q.running, done: false, step: step, first: null, remainSec: remainSec, sets: q.sets, curSet: step.set, doneSets: Math.max(0, step.set - 1) };
+  }
+  // 表の時間のマス：動いている行は残り時間、次に始まる行は目印だけ
+  function oneOffSeqCellState(info, phase) {
+    if (!info.started || info.done || !info.step || info.step.phase !== phase) return { cls: '', sec: null };
+    if (info.step.kind === 'gap') return { cls: ' is-next', sec: null };
+    return { cls: info.running ? ' is-active' : ' is-paused', sec: info.remainSec };
+  }
+  function oneOffSeqLabel(info) {
+    if (info.done) return '完了';
+    const st = info.started ? info.step : info.first;
+    if (!st) return '';
+    const def = hiitPhaseDef(st.phase);
+    const name = def ? def.label : '';
+    if (info.started && st.kind === 'gap') return '次は ' + name;
+    return name + ((info.sets > 1 && st.set > 0) ? '　' + st.set + '/' + info.sets : '');
+  }
+  // 上の大きい表示と、動いている行のマスを書き換える（描き直しはしない）
+  function oneOffSeqPaint() {
+    if (!oneOffSeqActive()) return;
+    const ex = workoutSession.exercises && workoutSession.exercises[0];
+    if (!ex) return;
+    const info = oneOffSeqInfo(ex);
+    const isGap = info.started && !info.done && !!info.step && info.step.kind === 'gap';
+    const paused = info.started && !info.done && !info.running;
+    const box = document.getElementById('seqBox');
+    if (box) {
+      box.classList.toggle('is-gap', isGap && !paused);
+      box.classList.toggle('is-done', info.done);
+      const lb = document.getElementById('seqLabel');
+      if (lb) lb.textContent = oneOffSeqLabel(info);
+      const vl = document.getElementById('seqValue');
+      if (vl) {
+        vl.innerHTML = formatElapsedHtml(info.remainSec * 1000);
+        vl.classList.toggle('active', (info.started && info.running && !isGap) || info.done);
+        vl.classList.toggle('paused', paused);
+      }
+    }
+    if (info.started && !info.done && info.step && info.step.kind === 'phase') {
+      const cell = document.getElementById('seqCell-' + info.step.phase);
+      if (cell) cell.textContent = formatDuration(info.remainSec);
+    }
+  }
+  function oneOffSeqSound() {
+    try { if (typeof playSoundOnce === 'function') playSoundOnce(getSoundType()); } catch (e) { /* noop */ }
+    try { if (navigator.vibrate) navigator.vibrate(200); } catch (e) { /* noop */ }
+  }
+  // 動いている間は画面が自動で消えないようにする（対応している端末のみ）
+  function oneOffWakeAcquire() {
+    try {
+      if (!navigator.wakeLock || !navigator.wakeLock.request || oneOffWakeLock) return;
+      navigator.wakeLock.request('screen').then(lock => {
+        if (!(oneOffSeq && oneOffSeq.running)) { try { lock.release(); } catch (e) {} return; }
+        oneOffWakeLock = lock;
+        if (lock.addEventListener) lock.addEventListener('release', () => { if (oneOffWakeLock === lock) oneOffWakeLock = null; });
+      }).catch(() => { /* noop */ });
+    } catch (e) { /* noop */ }
+  }
+  function oneOffWakeRelease() {
+    const lock = oneOffWakeLock;
+    oneOffWakeLock = null;
+    try { if (lock) { const pr = lock.release(); if (pr && pr.catch) pr.catch(() => {}); } } catch (e) { /* noop */ }
+  }
+  function oneOffSeqStopTick() {
+    if (oneOffSeq && oneOffSeq.handle) { clearInterval(oneOffSeq.handle); oneOffSeq.handle = null; }
+  }
+  // 画面を離れる時・別のワークアウトを始める時：状態を捨てる
+  function oneOffSeqClear() {
+    oneOffSeqStopTick();
+    oneOffSeq = null;
+    oneOffWakeRelease();
+  }
+  function oneOffSeqTick() {
+    const q = oneOffSeq;
+    if (!q || !q.running) return;
+    if (!oneOffSeqActive()) { oneOffSeqClear(); return; }
+    // 経過時間から今の行を求める（画面を閉じていた間の分もまとめて進める）
+    let el = q.accMs + (Date.now() - q.startMs);
+    let advanced = false;
+    while (q.idx < q.steps.length && el >= q.steps[q.idx].sec * 1000) {
+      el -= q.steps[q.idx].sec * 1000;
+      q.idx++;
+      advanced = true;
+    }
+    if (advanced) { q.accMs = el; q.startMs = Date.now(); }
+    if (q.idx >= q.steps.length) { oneOffSeqFinish(); return; }
+    if (advanced) {
+      oneOffSeqSound();
+      renderExerciseList();
+    }
+    oneOffSeqPaint();
+  }
+  function oneOffSeqStart() {
+    if (!oneOffSeqActive() || oneOffSeq) return;
+    const ex = workoutSession.exercises && workoutSession.exercises[0];
+    if (!ex || !ex.protocol) return;
+    const steps = oneOffSeqBuild(ex);
+    if (!steps.length) return;
+    // 音はこのタップをきっかけに鳴らせるようにしておく
+    try { const ctx = getAudioCtx(); if (ctx && ctx.state === 'suspended') ctx.resume(); } catch (e) { /* noop */ }
+    try { stopInterval(); } catch (e) { /* noop */ }
+    try { startExerciseTimer(0); } catch (e) { /* noop */ }
+    if (!ex.exStarted) ex.exStarted = true;
+    ex.judge = null;
+    ex.duration = null;
+    oneOffSeq = { steps: steps, idx: 0, sets: oneOffSeqSets(ex), running: true, startMs: Date.now(), accMs: 0, handle: null, done: false };
+    oneOffSeq.handle = setInterval(oneOffSeqTick, 200);
+    oneOffWakeAcquire();
+    renderExerciseList();
+    oneOffSeqPaint();
+  }
+  function oneOffSeqPause() {
+    const q = oneOffSeq;
+    if (!q || !q.running || q.done) return;
+    q.accMs += Date.now() - q.startMs;
+    q.running = false;
+    oneOffSeqStopTick();
+    oneOffWakeRelease();
+    // 下のタイマー（合計）も一緒に止める
+    try { pauseElapsedTimer(); } catch (e) { /* noop */ }
+    renderExerciseList();
+    oneOffSeqPaint();
+  }
+  function oneOffSeqResume() {
+    const q = oneOffSeq;
+    if (!q || q.running || q.done) return;
+    try { const ctx = getAudioCtx(); if (ctx && ctx.state === 'suspended') ctx.resume(); } catch (e) { /* noop */ }
+    q.startMs = Date.now();
+    q.running = true;
+    oneOffSeqStopTick();
+    q.handle = setInterval(oneOffSeqTick, 200);
+    oneOffWakeAcquire();
+    try { startElapsedTimer(); } catch (e) { /* noop */ }
+    renderExerciseList();
+    oneOffSeqPaint();
+  }
+  function oneOffSeqFinish() {
+    const q = oneOffSeq;
+    if (!q) return;
+    oneOffSeqStopTick();
+    q.running = false;
+    q.done = true;
+    q.idx = q.steps.length;
+    oneOffWakeRelease();
+    const ex = workoutSession && workoutSession.exercises && workoutSession.exercises[0];
+    if (ex) {
+      ex.judge = 'ok';
+      ex.duration = ex.elapsedSeconds || 0;
+    }
+    // 下のタイマー（合計）はここで止めて、かかった時間を残す
+    try { pauseElapsedTimer(); } catch (e) { /* noop */ }
+    oneOffSeqSound();
+    renderExerciseList();
+    oneOffSeqPaint();
+    toast('✓ 完了');
+  }
+  // 開始ボタン：開始 → 一時停止 → 再開
+  function oneOffSeqMainTap() {
+    if (!oneOffSeqActive()) return;
+    if (!oneOffSeq) { oneOffSeqStart(); return; }
+    if (oneOffSeq.done) return;
+    if (oneOffSeq.running) oneOffSeqPause(); else oneOffSeqResume();
+  }
+  function oneOffSeqAskReset() {
+    if (!oneOffSeqActive() || !oneOffSeq) return;
+    quickModalCtx = { kind: 'seqReset' };
+    showQuickModal(`
+      <h3 class="modal-title">リセットしますか？</h3>
+      <p class="quick-note">進み具合と下のタイマーを最初に戻します。設定した数値は残ります。</p>
+      <div class="modal-actions">
+        <button class="modal-btn" onclick="closeQuickModal()">キャンセル</button>
+        <button class="modal-btn danger" onclick="oneOffSeqReset()">リセットする</button>
+      </div>`);
+  }
+  function oneOffSeqReset() {
+    closeQuickModal();
+    if (!oneOffSeqActive()) return;
+    oneOffSeqClear();
+    try { if (typeof stopNotifyLoop === 'function') stopNotifyLoop(); } catch (e) { /* noop */ }
+    const ex = workoutSession.exercises && workoutSession.exercises[0];
+    if (ex) {
+      ex.exStarted = false;
+      ex.judge = null;
+      ex.duration = null;
+      ex.elapsedSeconds = 0;
+      ex._elapsedAtStart = null;
+      ex.setRecords = [];
+    }
+    try { stopElapsedTimer(); } catch (e) { /* noop */ }
+    renderExerciseList();
+    oneOffSeqPaint();
+  }
+  // セット数の変更（開始前だけ）
+  function oneOffSeqEditSets(idx) {
+    if (oneOffSeq) return;
+    if (typeof openHiitPicker !== 'function') return;
+    openHiitPicker(idx, 'rounds');
+    const t = document.getElementById('pickerTitle'); if (t) t.textContent = 'セット数';
+    const u = document.getElementById('pickerUnit'); if (u) u.textContent = 'セット';
+  }
+  // 画面に戻ってきた時：止まっていた分を進め、画面が消えない設定をかけ直す
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (oneOffSeq && oneOffSeq.running) { oneOffWakeAcquire(); oneOffSeqTick(); }
+  });
 
   function renderHiitProtocol(idx, p) {
     const ex = workoutSession && workoutSession.exercises ? workoutSession.exercises[idx] : null;
@@ -15880,42 +16299,59 @@
       const planColsShown = ['time', 'incline', 'speed'].filter(k => !oneOffHidden(k));
       const planCols = planColsShown.length ? planColsShown : ['time'];
       const planPhases = HIIT_PHASES.filter(ph => ph.key === 'main' || !oneOffHidden(ph.key));
+      const seqInfo = oneOffSeqInfo(ex);
       const planCell = (ph, kind, isLast) => {
         const v = hiitPhaseValue(ex, ph.key, kind);
-        const text = kind === 'time' ? oneOffNumText(hiitTimeShown(ph.key, v)) : oneOffFmt(kind, v);
-        const unit = kind === 'time' ? hiitTimeUnit(ph.key) : escapeHtml(oneOffCol(kind).unit);
-        const idAttr = (ph.key === 'main' && kind === 'time') ? ` id="hiitPlanMainTime-${idx}"` : '';
-        return `<button type="button" class="hiit-plan-val"${idAttr} onclick="openHiitPhasePicker(${idx}, '${ph.key}', '${kind}')">${text}</button><span class="hiit-plan-unit${isLast ? ' is-last' : ''}" onclick="openHiitPhasePicker(${idx}, '${ph.key}', '${kind}')">${unit}</span>`;
+        if (kind === 'time') {
+          // 時間は 00:00 表記（単位は出さない）。動いている行はここが残り時間になる
+          const cs = oneOffSeqCellState(seqInfo, ph.key);
+          return `<button type="button" class="hiit-plan-val is-time${isLast ? ' is-lastcol' : ''}${cs.cls}" id="seqCell-${ph.key}" onclick="openHiitPhasePicker(${idx}, '${ph.key}', 'time')">${formatDuration(cs.sec != null ? cs.sec : v)}</button>`;
+        }
+        const unit = escapeHtml(oneOffCol(kind).unit);
+        return `<button type="button" class="hiit-plan-val" onclick="openHiitPhasePicker(${idx}, '${ph.key}', '${kind}')">${oneOffFmt(kind, v)}</button><span class="hiit-plan-unit${isLast ? ' is-last' : ''}" onclick="openHiitPhasePicker(${idx}, '${ph.key}', '${kind}')">${unit}</span>`;
       };
-      const planRows = planPhases.map(ph => `
-            <div class="hiit-plan-name${ph.key === 'main' ? ' is-main' : ''}">${ph.label}</div>
-            ${planCols.map((k, i) => planCell(ph, k, i === planCols.length - 1)).join('')}`).join('');
-      const planHead = planCols.map(k =>
-        `<div class="hiit-plan-h">${escapeHtml(oneOffCol(k).name)}</div><div class="hiit-plan-h"></div>`).join('');
-      // 列：名前｜時間の枠・単位｜（傾斜の枠・単位）｜（速度の枠・単位）。時間は狭く、他は同じ幅
-      const planGrid = 'auto' + planCols.map(k => (k === 'time' ? ' minmax(0, 5fr) auto' : ' minmax(0, 8fr) auto')).join('');
+      const planRows = planPhases.map(ph => {
+        const cs = oneOffSeqCellState(seqInfo, ph.key);
+        return `
+            <div class="hiit-plan-name${ph.key === 'main' ? ' is-main' : ''}${cs.cls}">${ph.label}</div>
+            ${planCols.map((k, i) => planCell(ph, k, i === planCols.length - 1)).join('')}`;
+      }).join('');
+      const planHead = planCols.map(k => k === 'time'
+        ? `<div class="hiit-plan-h">${escapeHtml(oneOffCol(k).name)}</div>`
+        : `<div class="hiit-plan-h">${escapeHtml(oneOffCol(k).name)}</div><div class="hiit-plan-h"></div>`).join('');
+      // 列：名前｜時間（広め・単位なし）｜（傾斜の枠・単位）｜（速度の枠・単位）
+      const planGrid = 'auto' + planCols.map(k => (k === 'time' ? ' minmax(0, 8fr)' : ' minmax(0, 5fr) auto')).join('');
+      // セット：今のセット／全体 と、進み具合の目盛り。セットを使わない設定の時は出さない
+      const noSet = oneOffHidden('timer');
+      const setBox = noSet ? '' : `
+          <div class="seq-set-box${seqInfo.done ? ' is-done' : ''}">
+            <div class="seq-set-top">
+              <span class="seq-set-label">セット</span>
+              <span class="seq-set-num"><span class="seq-set-cur">${seqInfo.curSet}</span><span class="seq-set-sep">/</span><button type="button" class="seq-set-total" onclick="oneOffSeqEditSets(${idx})" ${seqInfo.started ? 'disabled' : ''} title="セット数を変更">${seqInfo.sets}</button></span>
+            </div>
+            <div class="seq-set-bar">${Array.from({ length: seqInfo.sets }, (_, i) =>
+              `<span class="seq-set-seg${i < seqInfo.doneSets ? ' is-done' : ((seqInfo.started && !seqInfo.done && i === seqInfo.curSet - 1) ? ' is-cur' : '')}"></span>`).join('')}</div>
+          </div>`;
+      // 下の大きいボタン：開始 → 一時停止 → 再開。止まっている時と完了後はリセットも出す
+      const mainBtns = !seqInfo.started
+        ? `<button type="button" class="seq-main-btn" onclick="oneOffSeqMainTap()">開始</button>`
+        : (seqInfo.done
+          ? `<button type="button" class="seq-reset-btn" onclick="oneOffSeqAskReset()">リセット</button><button type="button" class="seq-main-btn is-done" disabled>✓ 完了</button>`
+          : (seqInfo.running
+            ? `<button type="button" class="seq-main-btn is-pause" onclick="oneOffSeqMainTap()">一時停止</button>`
+            : `<button type="button" class="seq-reset-btn" onclick="oneOffSeqAskReset()">リセット</button><button type="button" class="seq-main-btn" onclick="oneOffSeqMainTap()">再開</button>`));
+      // 上の大きい表示は、描き直しのあとで合わせる
+      setTimeout(oneOffSeqPaint, 0);
       return `
       <div class="hiit-protocol">
         <div class="hiit-plan" style="grid-template-columns: ${planGrid};">
           <div class="hiit-plan-h"></div>${planHead}${planRows}
         </div>
-        ${oneOffHidden('timer') ? '' : `<div class="hiit-rounds-wrap">
-          <div class="hiit-main-row">
-            <div class="hiit-phase-label hiit-sub-label hiit-prep-cool-item hiit-round-num-tappable ${(isAllDone || (currentRound === totalRounds && timerState.completed)) ? 'done-final' : ''} ${timerState.running ? 'is-disabled' : ''}" id="hiitRoundCounter-${idx}" data-idx="${idx}" ${timerState.running ? '' : `onclick="hiitRoundCounterTap(${idx})"`} title="タップで取り消し">
-              <div class="hiit-sub-num"><span class="hiit-sub-num-text">セット</span></div>
-              <div class="hiit-phase-speed-row"><span class="hiit-set-current${setJustDone ? ' is-latest' : ''}">${currentRound}</span><span class="hiit-set-sep">/</span><span class="hiit-phase-speed" onclick="event.stopPropagation(); openHiitRoundsPickerTap(${idx})">${totalRounds}</span></div>
-            </div>
-            <div class="hiit-simple-time hiit-time-with-steps ${(timerState.running || isAllDone) ? 'running' : ''} ${(!timerState.running && timerState.elapsed > 0 && remainingSec > 0 && !timerState.completed) ? 'paused' : ''} ${timerState.completed ? 'done' : ''}" id="hiitRoundTime-${idx}" data-target="${roundTargetSec}" onclick="toggleHiitRoundTimer(${idx})">
-              <button class="hiit-time-step minus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, -10)" ${(timerState.running || isAllDone) ? 'disabled' : ''} title="−10秒">−</button>
-              <div class="hiit-time-center">
-                <span class="hiit-simple-time-value">${formatDuration(isAllDone ? 0 : remainingSec)}</span>
-                <span class="hiit-simple-time-hint">※タップ</span>
-              </div>
-              <button class="hiit-time-step plus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, 10)" ${(timerState.running || isAllDone) ? 'disabled' : ''} title="+10秒">+</button>
-              <button class="hiit-simple-reset hiit-reset-in" onclick="event.stopPropagation(); resetHiitRoundTimer(${idx})" ${(timerState.running || isAllDone) ? 'disabled' : ''} title="リセット">⟲</button>
-            </div>
-          </div>
-        </div>`}
+        <div class="seq-set-row${noSet ? ' no-set' : ''}">${setBox}
+          <button type="button" class="oneoff-pos-btn oneoff-edit-btn" onclick="openOneOffViewEdit()" ${seqInfo.started ? 'disabled' : ''} title="表示する項目・名前・単位を変更">編集</button>
+          <button type="button" class="oneoff-pos-btn" onclick="cycleOneOffPosition()" title="表示位置を変更（上/真ん中/下）">⇅</button>
+        </div>
+        <div class="seq-main-row">${mainBtns}</div>
       </div>
     `;
     }
@@ -24553,6 +24989,7 @@
     if (workoutSession.oneOff) {
       if (typeof saveOneOffSettings === 'function') saveOneOffSettings();
       if (typeof clearWorkoutDraft === 'function') clearWorkoutDraft();
+      try { oneOffSeqClear(); } catch (e) { /* noop */ }
       workoutSession = {};
       stopElapsedTimer();
       stopInterval();
