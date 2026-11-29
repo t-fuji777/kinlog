@@ -415,6 +415,9 @@
   .quick-col-block .quick-field-label { margin-top: 8px; }
   .quick-col-grid { display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px; }
   .quick-col-grid .ex-form-input { padding: 10px 8px; }
+  /* 名前・単位・刻み：見出しも中身も左右の真ん中にそろえる */
+  .quick-col-grid .quick-field-label { text-align: center; }
+  .quick-col-grid .ex-form-input { text-align: center; text-align-last: center; }
   /* 時間：行ごとの単位と刻み（行名｜単位｜刻み） */
   .quick-time-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; }
   .quick-time-grid .ex-form-input { padding: 10px 2px; }
