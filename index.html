@@ -421,7 +421,7 @@
   .quick-gap-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
   .quick-gap-label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text); min-width: 0; }
   .quick-gap-sub { font-size: 11px; color: var(--text-3); }
-  .quick-gap-row .ex-form-input { flex: 0 0 auto; width: 84px; padding: 10px 2px; }
+  .quick-gap-row .ex-form-input { flex: 0 0 auto; width: 96px; padding: 10px 2px; text-align: center; text-align-last: center; }
   .quick-time-input { text-align: center; font-family: var(--font-mono); font-weight: 700; letter-spacing: 0; }
   .quick-time-name { font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; padding-right: 4px; }
   .quick-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
@@ -12408,7 +12408,11 @@
   // 単発トレッドミル：行が切り替わる前の待ち時間（秒）。0＝なし
   const QUICK_GAP_SECS = [0, 3, 5, 10, 15, 20, 30, 45, 60];
   const QUICK_GAP_DEFAULT = 10;
-  // 編集の 00:00 の欄で入力できる上限（99:99 ＝ 99分＋99秒）
+  // 切り替えの間で選べる上限（秒）。0〜20秒を1秒刻みで選ぶ
+  const QUICK_GAP_MAX_SEC = 20;
+  // 表の時間（準備・本番・調整・休憩）で選べる上限（秒）。00:00〜05:00 を10秒刻みで選ぶ
+  const QUICK_ROW_MAX_SEC = 300;
+  // 以前の手入力（上限 99:99）で入れた値を読む時の上限
   const QUICK_TIME_MAX_SEC = 99 * 60 + 99;
   // 単発トレッドミル：自動進行の状態（開始〜完了）。null＝まだ開始していない
   //   { steps:[{kind:'phase'|'gap', phase, set, sec}], idx, sets, running, startMs, accMs, handle, done }
@@ -12897,13 +12901,19 @@
         </div>
       </div>`;
     };
+    // 切り替えの間：0〜20秒を1秒刻みで選ぶ。以前の手入力でそれより長くしている時は、その値も選べるようにしておく
+    const gapNow = oneOffGapSec();
+    const gapList = [];
+    for (let g = 0; g <= QUICK_GAP_MAX_SEC; g++) gapList.push(g);
+    if (gapList.indexOf(gapNow) === -1) gapList.push(gapNow);
+    const gapOpts = gapList.map(g => `<option value="${g}"${g === gapNow ? ' selected' : ''}>${quickTimeFmt(g)}</option>`).join('');
     // セットとカウントダウンの段（トレッドミルの型）。下まで送らなくても見つかるよう、一番上に置く
     const timerCheck = type === 'hiit' ? `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-timer"${oneOffHidden('timer') ? '' : ' checked'}><span>セットを繰り返す（外すと1回だけ行います）</span></label>
         <div class="quick-gap-row">
           <span class="quick-gap-label">切り替えの間<span class="quick-gap-sub">次の行に移る前の待ち時間</span></span>
-          <input type="text" class="ex-form-input quick-time-input" id="qv-gap" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${quickTimeFmt(oneOffGapSec())}" onfocus="quickTimeFocus(this)" oninput="quickTimeInput(this, event)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">
+          <select class="ex-form-input quick-time-input" id="qv-gap">${gapOpts}</select>
         </div>
       </div>` : '';
     const rowChecks = (type === 'hiit' || type === 'cardio') ? `
@@ -12918,7 +12928,7 @@
       ${colBlock('time', 1)}
       ${colBlock('incline', 2)}
       ${colBlock('speed', 3)}
-      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は、表の 00:00 をタップして10秒刻みで変えます。「切り替えの間」は次の行に移る前の待ち時間で、00:00 ならすぐ次へ進みます。</p>
+      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は、表の 00:00 をタップして変えます（00:00〜05:00・10秒刻み。00:00 にした行は飛ばします）。「切り替えの間」は次の行に移る前の待ち時間で、00:00〜00:20 から選びます（00:00 ならすぐ次へ）。</p>
       ${rowChecks}
       <div class="modal-actions">
         <button class="modal-btn" onclick="closeQuickModal()">キャンセル</button>
@@ -12973,16 +12983,11 @@
     // 表の時間を選ぶ時の刻み（以前の設定）はそのまま引き継ぐ
     const oldTimeRows = oneOffView().timeRows;
     if (oldTimeRows && typeof oldTimeRows === 'object' && Object.keys(oldTimeRows).length) view.timeRows = quickClone(oldTimeRows);
-    // 切り替えの間（00:00 の欄）。形が崩れている時は保存しない
+    // 切り替えの間（選択式）。読めない時は今の値のまま
     if (type === 'hiit') {
-      const gapEl = document.getElementById('qv-gap');
-      if (gapEl) {
-        const gapSec = quickTimeParse(gapEl.value);
-        if (gapSec == null) { toast('切り替えの間は 00:00 の形で入力してください'); return; }
-        if (gapSec !== QUICK_GAP_DEFAULT) view.gapSec = gapSec;
-      } else if (oneOffGapSec() !== QUICK_GAP_DEFAULT) {
-        view.gapSec = oneOffGapSec();
-      }
+      const gapPick = parseInt(val('qv-gap'), 10);
+      const gapSec = (isFinite(gapPick) && gapPick >= 0 && gapPick <= QUICK_TIME_MAX_SEC) ? gapPick : oneOffGapSec();
+      if (gapSec !== QUICK_GAP_DEFAULT) view.gapSec = gapSec;
     }
     // 段を隠す時は、動いているカウントダウンやアラートを止めておく（見えないまま鳴り続けないように）
     if (view.hide.timer) {
@@ -15926,12 +15931,11 @@
     if (kind === 'time' && oneOffSeq) return;
     let step, min, max, unit;
     if (kind === 'time') {
-      // 00:00 表記で選ぶ。どの行も10秒刻みで、00:10 〜 60:00。今の値がそれより長ければ、その値まで
+      // 00:00 表記で選ぶ。どの行も 00:00 〜 05:00 を10秒刻みで（00:00 にした行は飛ばす）
       unit = '';
       step = oneOffTimeStepSec();
-      min = step;
-      const tNow = Math.round(Number(hiitPhaseValue(ex, phase, 'time')) || 0);
-      max = Math.max(3600, Math.ceil(tNow / step) * step);
+      min = 0;
+      max = QUICK_ROW_MAX_SEC;
     } else {
       // 傾斜・速度：名前・単位・刻みは単発ボタンごとに変えられる。刻みが「標準」なら従来の範囲
       const col = oneOffCol(kind);
@@ -15944,12 +15948,13 @@
     let timeValues;
     if (kind === 'time') {
       current = Math.max(0, Math.round(Number(current) || 0));
-      if (current % step !== 0 || current < min) {
+      // 今の値が刻みに合わない・上限より長い時は、その値だけ選択肢に足す（開いて決定しただけで値が変わらないように）
+      if (current % step !== 0 || current > max) {
         timeValues = [];
         for (let v = min; v <= max; v += step) timeValues.push(v);
         if (timeValues.indexOf(current) === -1) timeValues.push(current);
         timeValues.sort((a, b) => a - b);
-        min = timeValues[0];
+        max = timeValues[timeValues.length - 1];
       }
     }
     if (current < min) current = min;
@@ -16004,55 +16009,13 @@
     const v = oneOffView().gapSec;
     return (typeof v === 'number' && isFinite(v) && v >= 0 && v <= QUICK_TIME_MAX_SEC) ? Math.round(v) : QUICK_GAP_DEFAULT;
   }
-  // 編集の 00:00 の欄：秒 → 表示。99分を超える分は秒の側に寄せて 99:99 までで表す
+  // 秒 → 00:00 の表示。99分を超える分は秒の側に寄せて 99:99 までで表す
   function quickTimeFmt(sec) {
     let n = Math.max(0, Math.min(QUICK_TIME_MAX_SEC, Math.round(Number(sec) || 0)));
     let mm = Math.floor(n / 60);
     let ss = n % 60;
     if (mm > 99) { ss += (mm - 99) * 60; mm = 99; }
     return String(mm).padStart(2, '0') + ':' + String(ss).padStart(2, '0');
-  }
-  // 編集の 00:00 の欄：表示 → 秒（分・秒とも 0〜99）。形が崩れていれば null
-  function quickTimeParse(str) {
-    const m = String(str == null ? '' : str).normalize('NFKC').trim().match(/^(\d{1,2}):(\d{1,2})$/);
-    if (!m) return null;
-    return parseInt(m[1], 10) * 60 + parseInt(m[2], 10);
-  }
-  // 編集の 00:00 の欄の入力。カーソルの位置には頼らず、打った数字を自前で覚えて右から詰める。
-  //   タップした直後の最初の数字で、前の値を捨てて入れ直す（例：5 → 00:05、続けて 3、0 → 05:30）
-  //   削除キーは最後の1桁を消す。貼り付けなどは、欄の中の数字の末尾4桁を使う
-  function quickTimeDigits(v) {
-    return String(v == null ? '' : v).normalize('NFKC').replace(/\D/g, '');
-  }
-  function quickTimeFocus(el) {
-    if (!el) return;
-    el.dataset.buf = quickTimeDigits(el.value).replace(/^0+/, '');
-    el.dataset.fresh = '1';
-    setTimeout(() => { try { el.setSelectionRange(0, el.value.length); } catch (e) { /* noop */ } }, 0);
-  }
-  function quickTimeInput(el, ev) {
-    if (!el) return;
-    const type = ev && ev.inputType;
-    const typed = ev && ev.data != null ? quickTimeDigits(ev.data) : '';
-    let buf = el.dataset.buf != null ? el.dataset.buf : quickTimeDigits(el.value).replace(/^0+/, '');
-    if (type === 'insertText' || type === 'insertCompositionText') {
-      if (typed !== '') {
-        if (el.dataset.fresh === '1') buf = '';
-        buf = (buf + typed).slice(-4);
-        el.dataset.fresh = '';
-      }
-      // 数字以外が打たれた時は何も変えない（下で元の形に戻す）
-    } else if (type === 'deleteContentBackward' || type === 'deleteContentForward') {
-      buf = el.dataset.fresh === '1' ? '' : buf.slice(0, -1);
-      el.dataset.fresh = '';
-    } else {
-      buf = quickTimeDigits(el.value).slice(-4).replace(/^0+/, '');
-      el.dataset.fresh = '';
-    }
-    el.dataset.buf = buf;
-    const d = buf.padStart(4, '0');
-    el.value = d.slice(0, 2) + ':' + d.slice(2);
-    try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* noop */ }
   }
   // 行の時間を選ぶ時の刻み（秒）。準備・本番・調整・休憩のどれも10秒刻み
   function oneOffTimeStepSec() {
