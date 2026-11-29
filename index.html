@@ -418,6 +418,11 @@
   /* 時間：行ごとの単位と刻み（行名｜単位｜刻み） */
   .quick-time-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; }
   .quick-time-grid .ex-form-input { padding: 10px 2px; }
+  .quick-time-grid .quick-field-label { text-align: center; }
+  .quick-gap-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+  .quick-gap-label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text); min-width: 0; }
+  .quick-gap-sub { font-size: 11px; color: var(--text-3); }
+  .quick-gap-row .ex-form-input { flex: 0 0 auto; width: 84px; padding: 10px 2px; }
   .quick-time-input { text-align: center; font-family: var(--font-mono); font-weight: 700; letter-spacing: 0; }
   .quick-time-name { font-size: 13px; font-weight: 700; color: var(--text-2); white-space: nowrap; padding-right: 4px; }
   .quick-check { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; }
@@ -5190,8 +5195,8 @@
     color: var(--text-2);
     white-space: nowrap;
     padding-right: 4px;
+    text-align: center;
   }
-  .hiit-plan-name.is-main { color: var(--text); }
   /* グレーの枠は数値だけ。単位は枠の外（黒い背景の上）の別の列に置く */
   .hiit-plan-val {
     display: block;
@@ -12883,15 +12888,11 @@
           return `
           <div class="qv-trow-${r[0]}"${rowOff}><div class="quick-field-label">${r[1]}</div>${timeInput('qv-t-' + r[0], hiitPhaseValue(exNow, r[0], 'time'))}</div>`;
         }).join('');
-        const gapCell = type === 'hiit'
-          ? `<div><div class="quick-field-label">切り替えの間</div>${timeInput('qv-gap', oneOffGapSec())}</div>`
-          : '';
         return `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-${kind}"${oneOffHidden(kind) ? '' : ' checked'}><span>項目${no}（初期名：${d.name}）を表示する</span></label>
         <div class="quick-col-grid">
           <div><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>
-          ${gapCell}
         </div>
         <div class="quick-time-grid">${timeCells}
         </div>
@@ -12913,6 +12914,10 @@
     const timerCheck = type === 'hiit' ? `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-timer"${oneOffHidden('timer') ? '' : ' checked'}><span>セットを繰り返す（外すと1回だけ行います）</span></label>
+        <div class="quick-gap-row">
+          <span class="quick-gap-label">切り替えの間<span class="quick-gap-sub">次の行に移る前の待ち時間</span></span>
+          <input type="text" class="ex-form-input quick-time-input" id="qv-gap" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${quickTimeFmt(oneOffGapSec())}" onfocus="quickTimeFocus(this)" oninput="quickTimeInput(this, event)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">
+        </div>
       </div>` : '';
     const rowChecks = (type === 'hiit' || type === 'cardio') ? `
       <div class="quick-field-label">表示する行（本番は常に表示）</div>
