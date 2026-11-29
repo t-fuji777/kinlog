@@ -418,13 +418,6 @@
   /* 名前・単位・刻み：見出しも中身も左右の真ん中にそろえる */
   .quick-col-grid .quick-field-label { text-align: center; }
   .quick-col-grid .ex-form-input { text-align: center; text-align-last: center; }
-  /* 時間：行ごとの単位と刻み（行名｜単位｜刻み） */
-  .quick-time-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; }
-  .quick-time-grid .ex-form-input { padding: 10px 2px; text-align: center; }
-  /* 項目1：上の行＝名前と本番（2つ）、下の行＝準備・調整・休憩（3つ） */
-  .quick-time-grid.quick-time-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .quick-time-grid.quick-time-sub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .quick-time-grid .quick-field-label { text-align: center; }
   .quick-gap-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
   .quick-gap-label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text); min-width: 0; }
   .quick-gap-sub { font-size: 11px; color: var(--text-3); }
@@ -12882,27 +12875,14 @@
     const colBlock = (kind, no) => {
       const c = oneOffCol(kind);
       const d = QUICK_COL_DEFAULTS[kind];
-      // 時間：名前と「切り替えの間」、その下に 準備・本番・調整・休憩 の時間を横並びで置く。
-      // 時間はどれも 00:00 の欄に数字を直接入力する（上限 99:99）
+      // 時間：名前だけ。時間そのものは、表の 00:00 をタップして変える（編集からは変えない）
       if (kind === 'time') {
-        const exNow = workoutSession.exercises && workoutSession.exercises[0];
-        const timeInput = (id, sec) =>
-          `<input type="text" class="ex-form-input quick-time-input" id="${id}" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${quickTimeFmt(sec)}" onfocus="quickTimeFocus(this)" oninput="quickTimeInput(this, event)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">`;
-        const rowLabel = k => { const r = QUICK_TIME_ROWS.find(x => x[0] === k); return r ? r[1] : ''; };
-        const timeCell = (k, extra) =>
-          `<div class="qv-trow-${k}"${extra || ''}><div class="quick-field-label">${rowLabel(k)}</div>${timeInput('qv-t-' + k, hiitPhaseValue(exNow, k, 'time'))}</div>`;
-        // 下の行：チェックを外している行は場所だけ空ける（残りの欄の位置を動かさない）。3つとも外している時は行ごと出さない
-        const subKeys = ['prep', 'rest', 'cool'];
-        const subCells = subKeys.map(k => timeCell(k, oneOffHidden(k) ? ' style="visibility:hidden"' : '')).join('');
-        const subOff = subKeys.every(k => oneOffHidden(k)) ? ' style="display:none"' : '';
         return `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-${kind}"${oneOffHidden(kind) ? '' : ' checked'}><span>項目${no}（初期名：${d.name}）を表示する</span></label>
-        <div class="quick-time-grid quick-time-top">
-          <div class="qv-name-cell"><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>
-          ${timeCell('main')}
+        <div class="quick-col-grid">
+          <div><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>
         </div>
-        <div class="quick-time-grid quick-time-sub" id="qv-time-sub"${subOff}>${subCells}</div>
       </div>`;
       }
       const stepOpts = [`<option value=""${c.step == null ? ' selected' : ''}>標準</option>`]
@@ -12930,7 +12910,7 @@
       <div class="quick-field-label">表示する行（本番は常に表示）</div>
       <div class="quick-row-checks">
         ${[['prep', '準備'], ['rest', '調整'], ['cool', '休憩']].map(r =>
-          `<label class="quick-check"><input type="checkbox" id="qv-row-${r[0]}"${oneOffHidden(r[0]) ? '' : ' checked'} onchange="syncQuickTimeRows()"><span>${r[1]}</span></label>`).join('')}
+          `<label class="quick-check"><input type="checkbox" id="qv-row-${r[0]}"${oneOffHidden(r[0]) ? '' : ' checked'}><span>${r[1]}</span></label>`).join('')}
       </div>` : '';
     showQuickModal(`
       <h3 class="modal-title">表示の編集</h3>
@@ -12938,29 +12918,12 @@
       ${colBlock('time', 1)}
       ${colBlock('incline', 2)}
       ${colBlock('speed', 3)}
-      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は 00:00 の欄に数字を入力します（上限 99:99）。「切り替えの間」は次の行に移る前の待ち時間で、00:00 ならすぐ次へ進みます。00:00 にした行は飛ばします。</p>
+      <p class="quick-note">項目2・3は、刻みを「標準」以外にすると300までの範囲から選べます（負荷・回転数など）。<br>時間は、表の 00:00 をタップして10秒刻みで変えます。「切り替えの間」は次の行に移る前の待ち時間で、00:00 ならすぐ次へ進みます。</p>
       ${rowChecks}
       <div class="modal-actions">
         <button class="modal-btn" onclick="closeQuickModal()">キャンセル</button>
         <button class="modal-btn primary" onclick="confirmOneOffViewEdit()">保存</button>
       </div>`);
-  }
-  // 編集画面：「表示する行」のチェックに合わせて、項目1（時間）の行ごとの単位・刻みを出し入れする
-  function syncQuickTimeRows() {
-    ['prep', 'rest', 'cool'].forEach(k => {
-      const cb = document.getElementById('qv-row-' + k);
-      const show = !cb || cb.checked;
-      document.querySelectorAll('#quickModalBody .qv-trow-' + k).forEach(el => {
-        // 場所は空けたままにして、残りの欄の位置を動かさない
-        el.style.visibility = show ? '' : 'hidden';
-      });
-    });
-    // 3つとも外した時は、下の行ごと出さない
-    const sub = document.getElementById('qv-time-sub');
-    if (sub) {
-      const any = ['prep', 'rest', 'cool'].some(k => { const cb = document.getElementById('qv-row-' + k); return !cb || cb.checked; });
-      sub.style.display = any ? '' : 'none';
-    }
   }
   function confirmOneOffViewEdit() {
     if (!quickModalCtx || quickModalCtx.kind !== 'view') return;
@@ -13010,34 +12973,15 @@
     // 表の時間を選ぶ時の刻み（以前の設定）はそのまま引き継ぐ
     const oldTimeRows = oneOffView().timeRows;
     if (oldTimeRows && typeof oldTimeRows === 'object' && Object.keys(oldTimeRows).length) view.timeRows = quickClone(oldTimeRows);
-    // 時間（00:00 の欄）：行ごとの時間と、切り替えの間。形が崩れている時は保存しない
-    const newTimes = {};
-    let timeBad = false;
+    // 切り替えの間（00:00 の欄）。形が崩れている時は保存しない
     if (type === 'hiit') {
-      QUICK_TIME_ROWS.forEach(r => {
-        const el = document.getElementById('qv-t-' + r[0]);
-        if (!el) return;
-        const sec = quickTimeParse(el.value);
-        if (sec == null) timeBad = true; else newTimes[r[0]] = sec;
-      });
       const gapEl = document.getElementById('qv-gap');
       if (gapEl) {
         const gapSec = quickTimeParse(gapEl.value);
-        if (gapSec == null) timeBad = true;
-        else if (gapSec !== QUICK_GAP_DEFAULT) view.gapSec = gapSec;
+        if (gapSec == null) { toast('切り替えの間は 00:00 の形で入力してください'); return; }
+        if (gapSec !== QUICK_GAP_DEFAULT) view.gapSec = gapSec;
       } else if (oneOffGapSec() !== QUICK_GAP_DEFAULT) {
         view.gapSec = oneOffGapSec();
-      }
-      if (timeBad) { toast('時間は 00:00 の形で入力してください'); return; }
-      const exT = workoutSession.exercises && workoutSession.exercises[0];
-      if (exT && exT.protocol) {
-        Object.keys(newTimes).forEach(k => {
-          const sec = newTimes[k];
-          if (k === 'main') exT.roundTargetSec = sec;
-          else if (k === 'rest') exT.protocol.restSec = sec;
-          else if (k === 'prep') { exT.protocol.prepSec = sec; exT.protocol.prepMin = sec / 60; }
-          else { exT.protocol.cooldownSec = sec; exT.protocol.cooldownMin = sec / 60; }
-        });
       }
     }
     // 段を隠す時は、動いているカウントダウンやアラートを止めておく（見えないまま鳴り続けないように）
@@ -15947,7 +15891,7 @@
   }
   // ピッカーで選んだ値（秒。00:00 表記で選ぶ）→ 保持する秒
   function hiitTimePickToSec(phase, val) {
-    return Math.max(1, Math.round(Number(val) || 0));
+    return Math.max(0, Math.round(Number(val) || 0));
   }
   function hiitPhaseValue(ex, phase, kind) {
     const p = (ex && ex.protocol) || {};
@@ -15982,13 +15926,12 @@
     if (kind === 'time' && oneOffSeq) return;
     let step, min, max, unit;
     if (kind === 'time') {
-      // 00:00 表記で選ぶ。刻みは行ごとの設定（初期：本番・調整＝10秒、準備・休憩＝1分）。
-      // 上限は 10秒以下の刻みなら10分、それより粗い刻みなら60分。今の値がそれより長ければ、その値まで
+      // 00:00 表記で選ぶ。どの行も10秒刻みで、00:10 〜 60:00。今の値がそれより長ければ、その値まで
       unit = '';
-      step = oneOffTimeStepSec(phase);
+      step = oneOffTimeStepSec();
       min = step;
       const tNow = Math.round(Number(hiitPhaseValue(ex, phase, 'time')) || 0);
-      max = Math.max(step <= 10 ? 600 : 3600, Math.ceil(tNow / step) * step);
+      max = Math.max(3600, Math.ceil(tNow / step) * step);
     } else {
       // 傾斜・速度：名前・単位・刻みは単発ボタンごとに変えられる。刻みが「標準」なら従来の範囲
       const col = oneOffCol(kind);
@@ -16000,7 +15943,7 @@
     let current = hiitPhaseValue(ex, phase, kind);
     let timeValues;
     if (kind === 'time') {
-      current = Math.max(1, Math.round(Number(current) || 0));
+      current = Math.max(0, Math.round(Number(current) || 0));
       if (current % step !== 0 || current < min) {
         timeValues = [];
         for (let v = min; v <= max; v += step) timeValues.push(v);
@@ -16111,22 +16054,9 @@
     el.value = d.slice(0, 2) + ':' + d.slice(2);
     try { el.setSelectionRange(el.value.length, el.value.length); } catch (e) { /* noop */ }
   }
-  function oneOffTimeStepDefault(phase) {
-    return (phase === 'main' || phase === 'rest') ? 10 : 60;
-  }
-  // 行の時間を選ぶ時の刻み（秒）。以前の「単位＋刻み」の設定からも読み替える
-  function oneOffTimeStepSec(phase) {
-    const rows = oneOffView().timeRows;
-    const r = (rows && typeof rows === 'object' && rows[phase] && typeof rows[phase] === 'object') ? rows[phase] : {};
-    if (QUICK_TIME_STEP_SECS.indexOf(r.stepSec) !== -1) return r.stepSec;
-    const old = oneOffTimeRow(phase);
-    if (old.step) {
-      const sec = old.unit === 'sec' ? old.step : old.step * 60;
-      // いちばん近い選択肢へ
-      return QUICK_TIME_STEP_SECS.reduce((a, b) => Math.abs(b - sec) < Math.abs(a - sec) ? b : a);
-    }
-    if (old.unit !== old.defUnit) return old.unit === 'sec' ? 10 : 60;
-    return oneOffTimeStepDefault(phase);
+  // 行の時間を選ぶ時の刻み（秒）。準備・本番・調整・休憩のどれも10秒刻み
+  function oneOffTimeStepSec() {
+    return 10;
   }
   function oneOffSeqBuild(ex) {
     const vis = HIIT_PHASES.filter(ph => ph.key === 'main' || !oneOffHidden(ph.key)).map(ph => ph.key);
@@ -16265,7 +16195,7 @@
     const ex = workoutSession.exercises && workoutSession.exercises[0];
     if (!ex || !ex.protocol) return;
     const steps = oneOffSeqBuild(ex);
-    if (!steps.length) { toast('時間が 00:00 の行だけです。編集で時間を入れてください'); return; }
+    if (!steps.length) { toast('時間が 00:00 の行だけです。表の時間をタップして入れてください'); return; }
     // 音はこのタップをきっかけに鳴らせるようにしておく
     try { const ctx = getAudioCtx(); if (ctx && ctx.state === 'suspended') ctx.resume(); } catch (e) { /* noop */ }
     try { stopInterval(); } catch (e) { /* noop */ }
