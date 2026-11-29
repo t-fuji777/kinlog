@@ -22551,8 +22551,9 @@
     // 代替種目（swappedFrom）：重量の確認だけ出す（保存先はメニュー本体ではなく、代替の登録）
     const _ex = (workoutSession && Array.isArray(workoutSession.exercises)) ? workoutSession.exercises[exIdx] : null;
     if (_ex && _ex.swappedFrom && info && info.type !== 'weight') return;
-    // 過去の記録の編集中は出さない（古い重量で今の登録を書き換えないように）
-    if (_ex && _ex.swappedFrom && editingHistoryDate) return;
+    // 過去の記録の編集中は、どの種目でも出さない。
+    // （編集中の目標値はその日のもの。ここで「変更する」を押すと、今の登録値が古い値で書き換わってしまう）
+    if (editingHistoryDate) return;
     // 既にモーダルが開いている場合はキューに積んでおく
     if (pendingDefaultUpdate) {
       defaultUpdateQueue.push({ exIdx, info });
@@ -22688,8 +22689,12 @@
       }
 
       // currentWorkout側も同期（同セッション中の判定に使う）
-      if (currentWorkout && Array.isArray(currentWorkout.exercises) && currentWorkout.exercises[exIdx]) {
-        mutator(currentWorkout.exercises[exIdx]);
+      // 並びの番号ではなく種目名で探す（保管中の種目・代替の差し込み・並べ替えなどで、
+      // ワークアウトの番号とメニューの番号はずれるため。番号で触ると別の種目を書き換えてしまう）
+      if (currentWorkout && Array.isArray(currentWorkout.exercises)) {
+        const cwEx = currentWorkout.exercises.find(e => e && e.name === exerciseName)
+                  || currentWorkout.exercises.find(e => e && ex.originalName && e.name === ex.originalName);
+        if (cwEx) mutator(cwEx);
       }
     };
 
