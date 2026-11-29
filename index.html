@@ -420,7 +420,13 @@
   .quick-col-grid .ex-form-input { text-align: center; text-align-last: center; }
   /* 時間：行ごとの単位と刻み（行名｜単位｜刻み） */
   .quick-time-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; }
-  .quick-time-grid .ex-form-input { padding: 10px 2px; }
+  .quick-time-grid .ex-form-input { padding: 10px 2px; text-align: center; }
+  /* 名前と4つの時間を1行に並べる（5つ）。幅がとても狭い画面では、名前だけ上の行に分ける */
+  .quick-time-grid.has-name { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
+  @media (max-width: 359px) {
+    .quick-time-grid.has-name { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .quick-time-grid.has-name > .qv-name-cell { grid-column: 1 / -1; }
+  }
   .quick-time-grid .quick-field-label { text-align: center; }
   .quick-gap-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
   .quick-gap-label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text); min-width: 0; }
@@ -12894,10 +12900,8 @@
         return `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-${kind}"${oneOffHidden(kind) ? '' : ' checked'}><span>項目${no}（初期名：${d.name}）を表示する</span></label>
-        <div class="quick-col-grid">
-          <div><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>
-        </div>
-        <div class="quick-time-grid">${timeCells}
+        <div class="quick-time-grid has-name">
+          <div class="qv-name-cell"><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>${timeCells}
         </div>
       </div>`;
       }
