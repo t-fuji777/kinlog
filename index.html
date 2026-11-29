@@ -19055,6 +19055,11 @@
     const hist = loadHistory();
     const pool = loadSwapPool();
     let addedCount = 0;
+    // この同期を始める前から登録されていた代替種目（重量は変えない）
+    const preExisting = new Set();
+    Object.keys(pool).forEach(mId => {
+      if (Array.isArray(pool[mId])) pool[mId].forEach(c => { if (c && c.name) preExisting.add(mId + '\n' + c.name); });
+    });
     // 履歴を古い順に処理（新しい記録で上書きされるように）
     const sortedHist = [...hist].sort((a, b) => new Date(a.date) - new Date(b.date));
     sortedHist.forEach(session => {
@@ -19097,6 +19102,10 @@
           // 位置は保持（丸ごと置換で位置が消えるのを防ぐ）
           const pl = arr[existingIdx] && arr[existingIdx].positionList;
           if (Array.isArray(pl) && pl.length > 0) updated.positionList = pl.map(p => ({ ...p }));
+          // 以前から登録されていた種目の重量は変えない（重量は確認画面の「変更する」か設定画面でだけ変える）
+          if (preExisting.has(menuId + '\n' + ex.name) && arr[existingIdx] && typeof arr[existingIdx].weight === 'number') {
+            updated.weight = arr[existingIdx].weight;
+          }
           arr[existingIdx] = updated;
         } else {
           if (ex.machineKind) updated.machineKind = ex.machineKind;
@@ -22018,7 +22027,8 @@
         reps: exerciseData.reps,
         sets: exerciseData.sets,
         machineKind: exerciseData.machineKind,
-        positionList: exerciseData.positionList || null
+        // 位置を付けなかった時は、同じ名前の登録にある位置を引き継ぐ（消さない）
+        positionList: exerciseData.positionList || undefined
       };
       // 現在のワークアウトのメニューIDに保存
       const menuId = workoutSession ? workoutSession.menuId : null;
@@ -22041,8 +22051,11 @@
         judge: null,
         keepReps: null
       };
-      if (Array.isArray(candidate.positionList) && candidate.positionList.length > 0) {
-        newEx.positionList = candidate.positionList.map(p => ({ ...p }));
+      // 位置：保存後の登録にある位置を使う（引き継いだ位置も画面に出す）
+      const savedCand = menuId ? getSwapCandidatesByMenu(menuId).find(c => c && c.name === candidate.name) : null;
+      const posForEx = (savedCand && Array.isArray(savedCand.positionList)) ? savedCand.positionList : candidate.positionList;
+      if (Array.isArray(posForEx) && posForEx.length > 0) {
+        newEx.positionList = posForEx.map(p => ({ ...p }));
       }
       workoutSession.exercises.splice(exIdx + 1, 0, newEx);
       closeExerciseForm();
@@ -22443,7 +22456,7 @@
 
     // 拒否済み重量チェック：「変更しない」を押した重量と同じなら再確認しない
     // ただし拒否した重量より「さらに上げた」場合は再確認する
-    const declineKey = `${exIdx}:${isMax ? 'max' : 'normal'}`;
+    const declineKey = declineKeyFor(exIdx, isMax);
     const declinedWeight = declinedDefaultWeights[declineKey];
     if (declinedWeight !== undefined && newWeight <= declinedWeight) return;
 
@@ -22528,11 +22541,18 @@
   // キー: `${exIdx}:${isMax ? 'max' : 'normal'}`、値: 拒否した重量(number)
   // 同じ重量なら再確認しない。拒否済み重量より高ければ再確認する。
   let declinedDefaultWeights = {};
+  function declineKeyFor(exIdx, isMax) {
+    const e = (workoutSession && Array.isArray(workoutSession.exercises)) ? workoutSession.exercises[exIdx] : null;
+    const id = e ? `${e.name || ''}|${e.swappedFrom || ''}` : String(exIdx);
+    return `${id}:${isMax ? 'max' : 'normal'}`;
+  }
 
   function openDefaultUpdateConfirm(exIdx, info) {
     // 代替種目（swappedFrom）：重量の確認だけ出す（保存先はメニュー本体ではなく、代替の登録）
     const _ex = (workoutSession && Array.isArray(workoutSession.exercises)) ? workoutSession.exercises[exIdx] : null;
     if (_ex && _ex.swappedFrom && info && info.type !== 'weight') return;
+    // 過去の記録の編集中は出さない（古い重量で今の登録を書き換えないように）
+    if (_ex && _ex.swappedFrom && editingHistoryDate) return;
     // 既にモーダルが開いている場合はキューに積んでおく
     if (pendingDefaultUpdate) {
       defaultUpdateQueue.push({ exIdx, info });
@@ -22559,7 +22579,7 @@
       // 通常重量・MAX重量のみ記録対象（cardio/hiitは対象外）
       if (type === 'weight' || type === 'maxWeight') {
         const isMax = (type === 'maxWeight');
-        const declineKey = `${exIdx}:${isMax ? 'max' : 'normal'}`;
+        const declineKey = declineKeyFor(exIdx, isMax);
         const change = (changes || []).find(c => c.field === 'weight');
         if (change && change.value !== undefined) {
           declinedDefaultWeights[declineKey] = change.value;
@@ -22593,6 +22613,8 @@
     // 重要: 読み出し（getMenuExercises）の優先順位と一致させる必要がある。
     // 優先順位: wo_custom_menus > wo_user_menus > DEFAULT_MENUS
     // wo_custom_menus に既存データがあればそれを更新、なければ user_menus または DEFAULT_MENUS から作成。
+    // 代替種目の登録が見つからず、保存できなかった時の目印
+    let swapSaveMissed = false;
     const updateMenuExercise = (mutator) => {
       // 代替種目（swappedFrom）はメニュー本体に書き込まない。
       // 代替の値は代替プールで別管理しているため、ここでメイン側に新規エントリを作ると
@@ -22607,8 +22629,10 @@
           if (entry) {
             mutator(entry);
             saveSwapPool(pool);
+          } else {
+            swapSaveMissed = true;
           }
-        } catch (e) { /* noop */ }
+        } catch (e) { swapSaveMissed = true; }
         return;
       }
       // 今回だけ追加した種目は実施中メニューに存在しない。ここで書くと
@@ -22754,11 +22778,11 @@
       }
     }
 
-    toast('✓ デフォルト設定を更新しました');
+    toast(swapSaveMissed ? '代替種目の登録が見つからないため、保存できませんでした' : '✓ デフォルト設定を更新しました');
     // 「変更する」を押した種目の拒否記録をクリア（新デフォルトを基準にする）
     if (type === 'weight' || type === 'maxWeight') {
       const isMax = (type === 'maxWeight');
-      const declineKey = `${exIdx}:${isMax ? 'max' : 'normal'}`;
+      const declineKey = declineKeyFor(exIdx, isMax);
       delete declinedDefaultWeights[declineKey];
     }
     closeDefaultUpdateConfirm(true);
@@ -24938,9 +24962,11 @@
         if (existIdx >= 0 && cands[existIdx] && cands[existIdx].manualEdit) {
           // 手動編集済みは上書きしない
         } else {
+          // 登録済みの重量は変えない
+          const keepW = existIdx >= 0 && cands[existIdx] && typeof cands[existIdx].weight === 'number';
           const updated = {
             name: ex.name,
-            weight: lastNormal.weight,
+            weight: keepW ? cands[existIdx].weight : lastNormal.weight,
             reps: lastNormal.reps,
             sets: ex.currentSets
           };
@@ -25184,19 +25210,22 @@
         if (existingIdx >= 0 && candidates[existingIdx] && candidates[existingIdx].manualEdit) {
           // 手動編集済みは上書きしない（登録した値を保持）
         } else {
+          // 登録済みの重量は変えない（重量は確認画面の「変更する」か設定画面でだけ変える）
+          const keepW = existingIdx >= 0 && candidates[existingIdx] && typeof candidates[existingIdx].weight === 'number';
           const updated = {
             name: ex.name,
-            weight: lastSet.weight,
+            weight: keepW ? candidates[existingIdx].weight : lastSet.weight,
             reps: finalReps,
             sets: finalSets
           };
           // 種類(machineKind)は保持（ウェイトスタック設定が消えるのを防ぐ）
           const mk = ex.machineKind || (existingIdx >= 0 && candidates[existingIdx] && candidates[existingIdx].machineKind);
           if (mk) updated.machineKind = mk;
-          // 位置は保持（今回のワークアウトで付けた位置を優先）
-          const pl = (Array.isArray(ex.positionList) && ex.positionList.length > 0)
-            ? ex.positionList
-            : (existingIdx >= 0 && candidates[existingIdx] ? candidates[existingIdx].positionList : null);
+          // 位置は保持。登録済みならその位置のまま（ワークアウト中の変更はその場で登録に反映済み。
+          // 過去の記録を編集して保存した時に、古い位置へ戻さない）。未登録なら今回の位置を使う
+          const pl = (existingIdx >= 0 && candidates[existingIdx])
+            ? candidates[existingIdx].positionList
+            : ex.positionList;
           if (Array.isArray(pl) && pl.length > 0) updated.positionList = pl.map(p => ({ ...p }));
           if (existingIdx >= 0) {
             candidates[existingIdx] = updated;
