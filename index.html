@@ -421,12 +421,9 @@
   /* 時間：行ごとの単位と刻み（行名｜単位｜刻み） */
   .quick-time-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; align-items: end; }
   .quick-time-grid .ex-form-input { padding: 10px 2px; text-align: center; }
-  /* 名前と4つの時間を1行に並べる（5つ）。幅がとても狭い画面では、名前だけ上の行に分ける */
-  .quick-time-grid.has-name { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; }
-  @media (max-width: 359px) {
-    .quick-time-grid.has-name { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-    .quick-time-grid.has-name > .qv-name-cell { grid-column: 1 / -1; }
-  }
+  /* 項目1：上の行＝名前と本番（2つ）、下の行＝準備・調整・休憩（3つ） */
+  .quick-time-grid.quick-time-top { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .quick-time-grid.quick-time-sub { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .quick-time-grid .quick-field-label { text-align: center; }
   .quick-gap-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
   .quick-gap-label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; color: var(--text); min-width: 0; }
@@ -12891,18 +12888,21 @@
         const exNow = workoutSession.exercises && workoutSession.exercises[0];
         const timeInput = (id, sec) =>
           `<input type="text" class="ex-form-input quick-time-input" id="${id}" inputmode="numeric" autocomplete="off" enterkeyhint="done" value="${quickTimeFmt(sec)}" onfocus="quickTimeFocus(this)" oninput="quickTimeInput(this, event)" onkeydown="if (event.key === 'Enter') { event.preventDefault(); this.blur(); }">`;
-        const timeCells = QUICK_TIME_ROWS.map(r => {
-          // 「表示する行」でチェックを外している行は、ここにも出さない（本番は常に出す）
-          const rowOff = (r[0] !== 'main' && oneOffHidden(r[0])) ? ' style="display:none"' : '';
-          return `
-          <div class="qv-trow-${r[0]}"${rowOff}><div class="quick-field-label">${r[1]}</div>${timeInput('qv-t-' + r[0], hiitPhaseValue(exNow, r[0], 'time'))}</div>`;
-        }).join('');
+        const rowLabel = k => { const r = QUICK_TIME_ROWS.find(x => x[0] === k); return r ? r[1] : ''; };
+        const timeCell = (k, extra) =>
+          `<div class="qv-trow-${k}"${extra || ''}><div class="quick-field-label">${rowLabel(k)}</div>${timeInput('qv-t-' + k, hiitPhaseValue(exNow, k, 'time'))}</div>`;
+        // 下の行：チェックを外している行は場所だけ空ける（残りの欄の位置を動かさない）。3つとも外している時は行ごと出さない
+        const subKeys = ['prep', 'rest', 'cool'];
+        const subCells = subKeys.map(k => timeCell(k, oneOffHidden(k) ? ' style="visibility:hidden"' : '')).join('');
+        const subOff = subKeys.every(k => oneOffHidden(k)) ? ' style="display:none"' : '';
         return `
       <div class="quick-col-block">
         <label class="quick-check"><input type="checkbox" id="qv-show-${kind}"${oneOffHidden(kind) ? '' : ' checked'}><span>項目${no}（初期名：${d.name}）を表示する</span></label>
-        <div class="quick-time-grid has-name">
-          <div class="qv-name-cell"><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>${timeCells}
+        <div class="quick-time-grid quick-time-top">
+          <div class="qv-name-cell"><div class="quick-field-label">名前</div><input type="text" class="ex-form-input" id="qv-name-${kind}" maxlength="6" autocomplete="off" value="${escapeHtml(c.name)}" placeholder="${escapeHtml(d.name)}"></div>
+          ${timeCell('main')}
         </div>
+        <div class="quick-time-grid quick-time-sub" id="qv-time-sub"${subOff}>${subCells}</div>
       </div>`;
       }
       const stepOpts = [`<option value=""${c.step == null ? ' selected' : ''}>標準</option>`]
@@ -12951,9 +12951,16 @@
       const cb = document.getElementById('qv-row-' + k);
       const show = !cb || cb.checked;
       document.querySelectorAll('#quickModalBody .qv-trow-' + k).forEach(el => {
-        el.style.display = show ? '' : 'none';
+        // 場所は空けたままにして、残りの欄の位置を動かさない
+        el.style.visibility = show ? '' : 'hidden';
       });
     });
+    // 3つとも外した時は、下の行ごと出さない
+    const sub = document.getElementById('qv-time-sub');
+    if (sub) {
+      const any = ['prep', 'rest', 'cool'].some(k => { const cb = document.getElementById('qv-row-' + k); return !cb || cb.checked; });
+      sub.style.display = any ? '' : 'none';
+    }
   }
   function confirmOneOffViewEdit() {
     if (!quickModalCtx || quickModalCtx.kind !== 'view') return;
