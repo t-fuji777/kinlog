@@ -3617,8 +3617,8 @@
     width: 100%;
     box-sizing: border-box;
   }
-  /* 設定画面の位置項目は文字を白で表示（ワークアウト画面と同じ視覚） */
-  .ex-form-position-list .pos-item-num,
+  /* 設定画面の位置項目は文字を白で表示（ワークアウト画面と同じ視覚）。
+     番号はテーマカラーの上に載るので、テーマに合わせた文字色（元の指定）のままにする */
   .ex-form-position-list .pos-item-label {
     color: #FFFFFF;
   }
@@ -8288,7 +8288,7 @@
     <div class="modal-msg" style="font-size: 14px; color: var(--text-2); margin: 12px 0 16px; line-height: 1.6;"></div>
     <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
       <button class="modal-btn" onclick="cancelEraseConfirm()">キャンセル</button>
-      <button class="modal-btn" style="background: var(--accent); color: #fff; border-color: var(--accent);" onclick="executeEraseConfirm()">戻す</button>
+      <button class="modal-btn primary" onclick="executeEraseConfirm()">戻す</button>
     </div>
   </div>
 </div>
@@ -8425,13 +8425,6 @@
       <label class="ex-form-label">名前（20文字まで）</label>
       <input type="text" class="ex-form-input" id="menuRenameInput" placeholder="" oninput="checkMaxLen(this, 20, 'メニュー名')">
     </div>
-    <div class="ex-form-field" style="margin-top: 12px">
-      <label class="ex-form-label">短縮名（3文字まで）</label>
-      <input type="text" class="ex-form-input" id="menuRenameShort" placeholder="" oninput="checkMaxLen(this, 3, '短縮名')">
-    </div>
-    <p style="font-size: 11px; color: var(--text-4); margin: 4px 0 0; line-height: 1.5">
-      カレンダーや週間スケジュールなど、スペースの狭い箇所で使われます。
-    </p>
     <div class="modal-actions">
       <button class="modal-btn" onclick="closeMenuRename()">キャンセル</button>
       <button class="modal-btn primary" onclick="saveMenuRename()">保存</button>
@@ -9342,6 +9335,28 @@
     } catch (e) {
       try { localStorage.removeItem(K); } catch (_) {}
       return false;
+    }
+  }
+  // 今回のワークアウトの記録が入るだけの空きがあるかを、始める前に確かめる。
+  // 実際に保存する中身と同じ種類の文字（日本語を含む）を、仕上がりの大きさの分だけ試しに書いて確かめる
+  function hasRoomForWorkoutRecord(session) {
+    if (isAdminMode) return true;
+    const K = 'kinlog_room_probe';
+    try {
+      let sets = 0;
+      ((session && session.exercises) || []).forEach(e => {
+        if (!e) return;
+        sets += (Number(e.targetSets) || 0) + ((e.maxTraining && e.maxTraining.enabled && Number(e.maxTraining.sets)) || 0) + 2;
+      });
+      // 記録は、開始時の中身にセットごとの記録が足された大きさになる
+      const body = JSON.stringify(session) || '';
+      localStorage.setItem(K, body + new Array(sets * 110 + 2048 + 1).join('あ'));
+      localStorage.removeItem(K);
+      return true;
+    } catch (e) {
+      try { localStorage.removeItem(K); } catch (_) {}
+      // 容量以外の理由で確かめられなかった時は、開始を止めない
+      return !isQuotaError(e);
     }
   }
   // 種目名の変更で増える分が入るかを、書き始める前に確かめる
@@ -11063,7 +11078,7 @@
             <span class="orphan-row-period">${period}</span>
           </div>
           <div class="orphan-row-ex">${shown}${rest}</div>
-          <div class="orphan-row-now unassigned">未割り当て（カレンダーで「不明」と表示されます）</div>
+          <div class="orphan-row-now unassigned">未割り当て（記録一覧には表示されません）</div>
           <button class="orphan-assign-btn" onclick="openOrphanMenuPicker('${escapeAttr(g.key)}')">メニューを選ぶ</button>
         </div>
       `;
@@ -11114,7 +11129,12 @@
       n++;
     });
     if (!n) return;
-    saveHistory(hist);
+    try {
+      saveHistory(hist);
+    } catch (e) {
+      toast(SAVE_FAIL_MSG);
+      return;
+    }
     try { rebuildLastWeightsFromHistory(loadHistory()); } catch (e) { /* noop */ }
     renderSettings();
     try { renderRecommend(); renderWeekStrip(); } catch (e) { /* noop */ }
@@ -12039,7 +12059,9 @@
     const m = d.getMonth() + 1;
     const day = d.getDate();
     const dow = DOW[d.getDay()];
-    return `${m}/${day}（${dow}）`;
+    // 今年でない記録には年を付ける（1年前の「12/20」が先週の記録に見えないように）
+    const yPrefix = (d.getFullYear() !== new Date().getFullYear()) ? `${d.getFullYear()}/` : '';
+    return `${yPrefix}${m}/${day}（${dow}）`;
   }
 
   function renderWeekStrip() {
@@ -13813,8 +13835,20 @@
     const brand = document.querySelector('.brand');
     if (!brand) return;
 
-    const onDown = (e) => { adminLogoPressStart(); };
+    let logoX = 0, logoY = 0;
+    const onDown = (e) => {
+      const t = e.touches && e.touches[0];
+      if (t) { logoX = t.clientX; logoY = t.clientY; }
+      adminLogoPressStart();
+    };
     const onUp   = (e) => { adminLogoPressCancel(); };
+    // ロゴに指を置いたまま画面をスクロールした時は、長押しとして扱わない
+    const onMove = (e) => {
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      if (Math.abs(t.clientX - logoX) > 10 || Math.abs(t.clientY - logoY) > 10) adminLogoPressCancel();
+    };
+    brand.addEventListener('touchmove', onMove, { passive: true });
     brand.addEventListener('touchstart', onDown, { passive: true });
     brand.addEventListener('touchend',   onUp,   { passive: true });
     brand.addEventListener('touchcancel',onUp,   { passive: true });
@@ -15087,6 +15121,23 @@
       }
     } catch (e) { /* noop */ }
     // 直前の履歴編集が中断されたまま残っていたら破棄（残すと完了時に既存履歴を上書きしてしまう）
+    // 記録を保存できる空きが無い時は、始める前に知らせる
+    // （終えた後に保存できないと分かっても、空きを作るには画面を離れるしかなく、離れると記録が消える）
+    if (!isAdminMode) {
+      let roomOk = true;
+      try {
+        const defForRoom = getMenu(menuId);
+        if (defForRoom && Array.isArray(defForRoom.exercises)) {
+          roomOk = hasRoomForWorkoutRecord({
+            menuId, date: new Date().toISOString(), menuName: defForRoom.fullName || defForRoom.name,
+            exercises: defForRoom.exercises.filter(e => e && !e.stored).map(e => buildSessionExerciseFromDef(e))
+          });
+        }
+      } catch (e) { roomOk = true; }
+      if (!roomOk && !confirm('保存できる容量が足りません。このまま始めると、今回の記録を保存できません。\n先に設定の「データを出力」で控えを取り、古い記録を削除してください。\n\nそれでも始めますか？')) {
+        return;
+      }
+    }
     editingHistoryDate = null;
     // 前セッションの種目内タイマー・アラート音の残留を破棄
     // （同じインデックスの種目に前回の経過時間や完了状態が引き継がれるのを防ぐ）
@@ -15287,6 +15338,7 @@
       banner.innerHTML = '<span class="reorder-banner-text">並び替え中</span><button class="reorder-banner-btn" id="reorderUndoBtn" onclick="event.stopPropagation(); undoWorkoutReorder();" disabled>元に戻す</button><button class="reorder-banner-btn primary" onclick="event.stopPropagation(); exitReorderMode();">完了</button>';
       document.body.appendChild(banner);
     }
+    armPressReleaseGuard('.reorder-banner');
     if (navigator.vibrate) navigator.vibrate(20);
   }
 
@@ -15406,6 +15458,8 @@
     let dragParent = null;
 
     const beginDrag = (clientX, clientY) => {
+      // 押している間に一覧が描き直されてカードが作り直された時は始めない
+      if (!cardEl.isConnected) return;
       activeDrag = true;
       draggedEl = cardEl;
       activeName = workoutSession.exercises[idx] ? workoutSession.exercises[idx].name : null;
@@ -15517,6 +15571,8 @@
       dragParent = null;
 
       if (localTo < 0 || !localName) {
+        // ドラッグ中に一覧が描き直された時など。選択中の枠を残さない
+        reorderingIdx = null;
         renderExerciseList();
         return;
       }
@@ -16022,7 +16078,12 @@
               if (rec2 && rec2.side === 'L') { lText = formatSide(rec2); }
               else if (rec2) { rText = formatSide(rec2); }
               // 開始サイドを取得（記録時のside優先、なければ未記録時の次のside = ex.currentSide）
-              const firstSide = (rec && rec.side) ? rec.side : (ex.currentSide || ex.startSide || 'R');
+              // 片側だけ記録した直後は、ex.currentSide が今の組の2番目の側を指しているので、次の組の最初の側はその反対
+              const nextPairFirst = (() => {
+                const cs = ex.currentSide || ex.startSide || 'R';
+                return ((ex.setRecords || []).length % 2 === 1) ? (cs === 'L' ? 'R' : 'L') : cs;
+              })();
+              const firstSide = (rec && rec.side) ? rec.side : nextPairFirst;
               const rightLine = `<div class="set-chip-line"><span class="set-side-r">右</span>：${rText}</div>`;
               const leftLine  = `<div class="set-chip-line"><span class="set-side-l">左</span>：${lText}</div>`;
               const linesHtml = (firstSide === 'L') ? (leftLine + rightLine) : (rightLine + leftLine);
@@ -16077,7 +16138,11 @@
               else if (rec) { rText = formatSide(rec); }
               if (rec2 && rec2.side === 'L') { lText = formatSide(rec2); }
               else if (rec2) { rText = formatSide(rec2); }
-              const firstSideMax = (rec && rec.side) ? rec.side : (ex.currentSide || ex.startSide || 'R');
+              const nextPairFirstMax = (() => {
+                const cs = ex.currentSide || ex.startSide || 'R';
+                return ((ex.setRecords || []).length % 2 === 1) ? (cs === 'L' ? 'R' : 'L') : cs;
+              })();
+              const firstSideMax = (rec && rec.side) ? rec.side : nextPairFirstMax;
               const rightLineMax = `<div class="set-chip-line"><span class="set-side-r">右</span>：${rText}</div>`;
               const leftLineMax  = `<div class="set-chip-line"><span class="set-side-l">左</span>：${lText}</div>`;
               const linesHtmlMax = (firstSideMax === 'L') ? (leftLineMax + rightLineMax) : (rightLineMax + leftLineMax);
@@ -16306,6 +16371,36 @@
   // ラウンドカウンター：タップで確認モーダル → OKでカウントダウン（戻る）
   // HIITカウンター長押しで本数(rounds)を編集（1/N以降＝開始後でも変更できるように）
   let _counterLongFired = false;
+  // 長押しで指の真下に出した画面やボタンは、その指を離すまで（＋少しの間）タップを受け付けない。
+  // 受け付けると、離した瞬間に「決定」「完了」などを押してしまう（クイックボタンのメニューと同じ考え方）
+  let _pressReleaseGuardSel = null;
+  let _pressReleaseGuardTimer = null;
+  function armPressReleaseGuard(selector) {
+    _pressReleaseGuardSel = selector;
+    if (_pressReleaseGuardTimer) { clearTimeout(_pressReleaseGuardTimer); _pressReleaseGuardTimer = null; }
+    const types = ['pointerup', 'pointercancel', 'touchend', 'touchcancel', 'mouseup'];
+    const release = () => {
+      types.forEach(t => window.removeEventListener(t, release, true));
+      if (_pressReleaseGuardTimer) clearTimeout(_pressReleaseGuardTimer);
+      _pressReleaseGuardTimer = setTimeout(() => { _pressReleaseGuardSel = null; _pressReleaseGuardTimer = null; }, 400);
+    };
+    types.forEach(t => window.addEventListener(t, release, true));
+  }
+  // 新しく触り直した時は、長押しの指はもう離れているので受け付けを戻す
+  ['pointerdown', 'touchstart', 'mousedown'].forEach(t => document.addEventListener(t, () => {
+    if (!_pressReleaseGuardSel) return;
+    if (_pressReleaseGuardTimer) { clearTimeout(_pressReleaseGuardTimer); _pressReleaseGuardTimer = null; }
+    _pressReleaseGuardSel = null;
+  }, true));
+  document.addEventListener('click', (e) => {
+    if (!_pressReleaseGuardSel) return;
+    if (e.target && e.target.closest && e.target.closest(_pressReleaseGuardSel)) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+  // カウントダウンの時間の＋−を長押しした直後かどうか（離した瞬間のタップで、もう1段動かさないため）
+  let _timeStepLongPressEndAt = 0;
   function attachRoundCounterTap(el, idx) {
     let pressTimer = null, startY = 0, startX = 0;
     const start = (e) => {
@@ -16318,6 +16413,7 @@
         _counterLongFired = true;
         if (navigator.vibrate) navigator.vibrate(20);
         if (typeof openHiitPicker === 'function') openHiitPicker(idx, 'rounds');
+        armPressReleaseGuard('#pickerModal');
       }, 500);
     };
     const move = (e) => {
@@ -16400,6 +16496,9 @@
     const start = (e) => {
       e.stopPropagation();
       didLongPress = false;
+      // 指が2本重なった時に、先のタイマーが止められないまま残らないようにする
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = null; }
       const args = parseArgs();
       if (!args) return;
       pressTimer = setTimeout(() => {
@@ -16423,6 +16522,7 @@
       if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = null; }
       // 長押し終了時に最終的な再描画
       if (wasLongPress) {
+        _timeStepLongPressEndAt = Date.now();
         renderExerciseList();
       }
     };
@@ -16463,6 +16563,10 @@
       // 親要素（カード）のドラッグ並び替えへ伝播させない
       e.stopPropagation();
       didLongPress = false;
+      // 指が2本重なった時に、先のタイマーが止められないまま残らないようにする
+      // （残ると、指を離した後も重量や回数が増え続ける）
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = null; }
       const args = parseAdjust();
       if (!args) return;
       // 500ms 経過したら長押し連続モードに突入
@@ -16806,6 +16910,23 @@
         for (let v = min; v <= max; v += step) timeValues.push(v);
         if (timeValues.indexOf(current) === -1) timeValues.push(current);
         timeValues.sort((a, b) => a - b);
+        max = timeValues[timeValues.length - 1];
+      }
+    } else {
+      // 傾斜・速度：刻みを変えた後などで、今の値が範囲の外・刻みに合わない時は、その値も選択肢に足す
+      // （範囲の端に丸めて開くと、開いて決定しただけで値が変わる）
+      current = Number(current);
+      if (!isFinite(current)) current = min;
+      const dec = (step.toString().split('.')[1] || '').length;
+      const f = Math.pow(10, dec);
+      const curInt = Math.round(current * f);
+      const onGrid = Math.abs(curInt - current * f) < 1e-6 && (curInt - Math.round(min * f)) % Math.round(step * f) === 0;
+      if (current < min || current > max || !onGrid) {
+        timeValues = [];
+        for (let vi = Math.round(min * f); vi <= Math.round(max * f); vi += Math.round(step * f)) timeValues.push(vi / f);
+        if (timeValues.indexOf(current) === -1) timeValues.push(current);
+        timeValues.sort((a, b) => a - b);
+        min = timeValues[0];
         max = timeValues[timeValues.length - 1];
       }
     }
@@ -17553,6 +17674,8 @@
     if (ex && !ex.exStarted && !state.running) {
       // スキップ中は何も出さない。前の種目が終わっていない時は「開始」が押せないので、その旨を出す
       if (ex.judge === 'skip') return;
+      // 完了済みのまま時間をリセットした種目は「開始」が押せないので、押すようには案内しない
+      if (ex.judge === 'ok') return;
       if (typeof isPrevExerciseFinished === 'function' && !isPrevExerciseFinished(idx)) { toast('前の種目を完了してください'); return; }
       toast('開始ボタンを押してください');
       return;
@@ -17733,9 +17856,12 @@
     if (el) {
       el.classList.remove('running');
       el.classList.remove('done'); // 赤点滅を解除
+      el.classList.remove('paused'); // 一時停止中の色を解除
       const valEl = el.querySelector('.hiit-simple-time-value');
       if (valEl) valEl.textContent = formatDuration(target);
     }
+    // アラート中にリセットした時のセット数の表示やボタンの状態も、今の状態に合わせて描き直す
+    try { renderExerciseList(); } catch (e) { /* noop */ }
   }
 
   // 体幹：カウントダウン表示更新（0到達で自動セット記録）
@@ -18031,6 +18157,8 @@
     if (ex && !ex.exStarted && !state.running) {
       // スキップ中は何も出さない。前の種目が終わっていない時は「開始」が押せないので、その旨を出す
       if (ex.judge === 'skip') return;
+      // 完了済みのまま時間をリセットした種目は「開始」が押せないので、押すようには案内しない
+      if (ex.judge === 'ok') return;
       if (typeof isPrevExerciseFinished === 'function' && !isPrevExerciseFinished(idx)) { toast('前の種目を完了してください'); return; }
       toast('開始ボタンを押してください');
       return;
@@ -18658,6 +18786,8 @@
   function adjustCoreTargetSec(idx, delta, skipRender) {
     const ex = workoutSession.exercises[idx];
     if (!ex) return;
+    // 長押しを離した瞬間のタップでは動かさない（長押しで止めた値からもう1段動いてしまう）
+    if (!skipRender && Date.now() - _timeStepLongPressEndAt < 400) return;
     // 稼働中は調整不可
     const stateNow = coreTimers[idx];
     if (stateNow && stateNow.running) return;
@@ -18700,6 +18830,8 @@
   function adjustHiitTargetSec(idx, delta, skipRender) {
     const ex = workoutSession.exercises[idx];
     if (!ex) return;
+    // 長押しを離した瞬間のタップでは動かさない（長押しで止めた値からもう1段動いてしまう）
+    if (!skipRender && Date.now() - _timeStepLongPressEndAt < 400) return;
     // 稼働中は調整不可
     const hiitStateNow = hiitRoundTimers && hiitRoundTimers[idx];
     // アラート中も不可（終えた1本が記録されないまま取り消されてしまう）
@@ -20931,11 +21063,7 @@
     if (!menu) return;
     renamingMenuId = menuId;
     document.getElementById('menuRenameInput').value = menu.fullName || menu.name || '';
-    // 短縮名が未設定または3文字を超える場合は空にして再入力を促す
-    const existingShort = menu.shortName || '';
-    document.getElementById('menuRenameShort').value = ([...existingShort].length <= 3 && existingShort) ? existingShort : '';
     document.getElementById('menuRenameInput').classList.remove('input-error');
-    document.getElementById('menuRenameShort').classList.remove('input-error');
     document.getElementById('menuRenameModal').classList.add('show');
     setTimeout(() => {
       const input = document.getElementById('menuRenameInput');
@@ -20952,9 +21080,9 @@
   function saveMenuRename() {
     if (!renamingMenuId) return;
     const nameEl = document.getElementById('menuRenameInput');
-    const shortEl = document.getElementById('menuRenameShort');
     const newName = nameEl.value.trim();
-    const newShort = shortEl.value.trim();
+    // 短縮名は画面のどこにも出さなくなったので、入力は求めず、新規作成の時と同じく名前の先頭3文字にする
+    const newShort = [...newName].slice(0, 3).join('');
     const errorEls = [];
     let errorMsg = '';
     if (!newName) { errorEls.push(nameEl); errorMsg = errorMsg || '名前を入力してください'; }
@@ -20963,8 +21091,6 @@
       nameEl.value = [...newName].slice(0, 20).join('');
       errorEls.push(nameEl); errorMsg = errorMsg || 'メニュー名は20文字までです';
     }
-    if (!newShort) { errorEls.push(shortEl); errorMsg = errorMsg || '短縮名を入力してください'; }
-    else if ([...newShort].length > 3) { errorEls.push(shortEl); errorMsg = errorMsg || '短縮名は3文字以内で入力してください'; }
     if (errorEls.length > 0) {
       errorEls.forEach(el => {
         el.classList.add('input-error');
@@ -20976,7 +21102,6 @@
       return;
     }
     nameEl.classList.remove('input-error');
-    shortEl.classList.remove('input-error');
 
     const userMenus = loadUserMenus();
     if (userMenus[renamingMenuId]) {
@@ -20991,6 +21116,16 @@
       overrides[renamingMenuId] = { name: newName, fullName: newName, shortName: newShort };
       saveMenuNameOverrides(overrides);
     }
+
+    try {
+      const renamedId = renamingMenuId;
+      const histForName = loadHistory();
+      let nameChanged = false;
+      histForName.forEach(s => {
+        if (s && s.menuId === renamedId && s.menuName !== newName) { s.menuName = newName; nameChanged = true; }
+      });
+      if (nameChanged) saveHistory(histForName);
+    } catch (e) { /* 容量不足などで書けなかった時は、次の起動時に直る */ }
 
     renamingMenuId = null;
     document.getElementById('menuRenameModal').classList.remove('show');
@@ -24075,6 +24210,8 @@
           || (ex.originalName ? defs.find(d => d.name === ex.originalName) : null)
           || (ex.linkId ? defs.find(d => d.linkId === ex.linkId) : null);
         if (def) {
+          // メニュー側でMAXを外している時は、変更しても保存する先が無いので確認を出さない
+          if (isMax && !(def.maxTraining && def.maxTraining.enabled)) return;
           const defW = isMax
             ? (def.maxTraining ? def.maxTraining.weight : undefined)
             : (def.targetWeight !== undefined ? def.targetWeight : def.weight);
@@ -26344,6 +26481,10 @@
     ex.name = candName;
     // 元の種目の記録リンクは引き継がない（引き継ぐと、代替の記録が元の種目の「前回」になる）
     ex.linkId = null;
+    // URLと器具の種類も代替のものにする（通常のワークアウトの代替と同じ。
+    // 元の種目のものが残ると、記録の編集で代替のカードから元の種目のURLが開き、重量の刻みも元の器具のものになる）
+    ex.url = (candidate && candidate.url) || null;
+    ex.machineKind = (candidate && candidate.machineKind) || 'plate';
     // 代替種目にMAXセットは付けない（通常のワークアウトで選んだ代替と同じ扱い。
     // 付けたままだと、MAXの記録まで代替の登録セット数に数えられる）
     ex.maxTraining = null;
@@ -26413,6 +26554,8 @@
     ex.maxSetData = [];
     ex.maxSideOrders = [];
     ex.linkId = (orig && orig.linkId) || null;
+    ex.url = (orig && orig.url) || null;
+    ex.machineKind = (orig && orig.machineKind) || 'plate';
     ex.targetWeight = orig.targetWeight !== undefined ? orig.targetWeight : (orig.weight || 0);
     ex.targetReps = orig.targetReps !== undefined ? orig.targetReps : (orig.reps || 10);
     // bilateral種目では targetSets は左右合計で保存されているため、実質セット数（半分）に変換
@@ -27279,6 +27422,8 @@
     const BOTTOM = H - M - 40; // フッターの分を空ける
     let accent = '#FF5A1F';
     try { const a = getAccentColor(); if (/^#[0-9a-fA-F]{6}$/.test(a)) accent = a; } catch (e) { /* noop */ }
+    // 明るいテーマカラー（白・ゴールド）は白い紙の上で見えない・薄いので、濃い色で描く
+    try { if (ACCENT_DARK_TEXT.some(c => c.toLowerCase() === accent.toLowerCase())) accent = '#111111'; } catch (e) { /* noop */ }
     const pages = [];
     let ctx = null, y = 0;
     const newPage = () => {
@@ -27600,7 +27745,9 @@
     }
     hist.slice(0, showCount).forEach(s => {
       const d = new Date(s.date);
-      const dateStr = `${d.getMonth() + 1}/${d.getDate()}（${DOW[d.getDay()]}）${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`;
+      // 今年でない記録には年を付ける
+      const yearStr = (d.getFullYear() !== new Date().getFullYear()) ? `${d.getFullYear()}/` : '';
+      const dateStr = `${yearStr}${d.getMonth() + 1}/${d.getDate()}（${DOW[d.getDay()]}）${d.getHours()}:${d.getMinutes().toString().padStart(2, '0')}`;
       const menu = getMenu(s.menuId);
       const records = formatSessionRecords(s);
       // 総合計時間＋経過時間合計サマリー（メニュー名の下に常に表示）
@@ -27891,11 +28038,14 @@
   function renderYearDropdown() {
     const dd = document.getElementById('calYearDropdown');
     if (!dd) return;
-    const years = getYearsWithRecords();
+    let years = getYearsWithRecords();
     if (years.length === 0) {
       dd.innerHTML = '<div class="cal-year-dropdown-empty">記録がありません</div>';
       return;
     }
+    // 今年と表示中の年は、記録がまだ無くても選べるようにする（年明けに去年を選ぶと、一覧から今年へ戻れなかった）
+    [new Date().getFullYear(), calYear].forEach(y => { if (isFinite(y) && years.indexOf(y) === -1) years.push(y); });
+    years = years.sort((a, b) => b - a);
     dd.innerHTML = years.map(y =>
       `<button class="cal-year-option ${y === calYear ? 'current' : ''}" onclick="selectCalYear(${y})">${y}年</button>`
     ).join('');
@@ -27942,13 +28092,16 @@
     if (!area || area.dataset.swipeBound) return;
     area.dataset.swipeBound = '1';
     area.addEventListener('touchstart', (e) => {
-      if (e.touches.length !== 1) return;
+      // 指2本の時は数えない（先の指の位置と後の指の位置の差が、横スワイプとして数えられていた）
+      if (e.touches.length !== 1) { swipeStartX = null; return; }
       swipeStartX = e.touches[0].clientX;
       swipeStartY = e.touches[0].clientY;
       swipeStartTime = Date.now();
     }, { passive: true });
+    area.addEventListener('touchcancel', () => { swipeStartX = null; }, { passive: true });
     area.addEventListener('touchend', (e) => {
       if (swipeStartX === null) return;
+      if (e.touches && e.touches.length > 0) { swipeStartX = null; return; }
       const t = e.changedTouches[0];
       const dx = t.clientX - swipeStartX;
       const dy = t.clientY - swipeStartY;
@@ -28057,8 +28210,10 @@
     toast('✓ 色を変更しました');
   }
 
+  // カレンダーを描いている間だけ使う、記録の読み込み済みの控え
+  let _calHistMemo = null;
   function getRecordsForDate(year, month, day) {
-    const history = loadHistory();
+    const history = _calHistMemo || loadHistory();
     const target = new Date(year, month, day);
     const ymd = `${target.getFullYear()}-${String(target.getMonth()+1).padStart(2,'0')}-${String(target.getDate()).padStart(2,'0')}`;
     return history.filter(h => {
@@ -28070,6 +28225,11 @@
   }
 
   function renderCalendar() {
+    // 日ごとに記録全体を読み直さないよう、描いている間は1回読んだものを使い回す
+    try { _calHistMemo = loadHistory(); } catch (e) { _calHistMemo = null; }
+    try { renderCalendarBody(); } finally { _calHistMemo = null; }
+  }
+  function renderCalendarBody() {
     const yearEl = document.getElementById('calYearTitle');
     const monthEl = document.getElementById('calMonthTitle');
     const grid = document.getElementById('calGrid');
