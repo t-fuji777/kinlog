@@ -14175,8 +14175,8 @@
         }
       }
       // 完了音の設定（wo_ で始まらないキー）も一緒に書き出す
-      const soundSetting = localStorage.getItem('soundType');
-      if (soundSetting) data.data.soundType = soundSetting;
+      // 一度も変えていない時も初期の音を書き出す（読み込んだ先で、他の設定と一緒に入れ替わるように）
+      data.data.soundType = localStorage.getItem('soundType') || 'classic';
       const json = JSON.stringify(data);
       const now = new Date();
       const ymd = `${now.getFullYear()}${String(now.getMonth()+1).padStart(2,'0')}${String(now.getDate()).padStart(2,'0')}`;
@@ -14393,11 +14393,12 @@
       const isDict = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
       const hist = parseOf('wo_history');
       if (hist !== undefined) {
+        // 記録の形をしていない要素は、読み出す側で除くのでここでは問わない
         if (!Array.isArray(hist)) return false;
-        if (!hist.every(s => isDict(s))) return false;
       }
-      const dictKeys = ['wo_profile', 'wo_lastweights', 'wo_custom_menus', 'wo_user_menus', 'wo_swap_pool',
-        'wo_swap_removed', 'wo_menu_colors', 'wo_menu_name_overrides', 'wo_deleted_defaults', 'wo_ex_images'];
+      // 代替の登録（wo_swap_pool / wo_swap_removed）は、古い形でも読み出す側で作り直すので確かめない
+      const dictKeys = ['wo_profile', 'wo_lastweights', 'wo_custom_menus', 'wo_user_menus',
+        'wo_menu_colors', 'wo_menu_name_overrides', 'wo_deleted_defaults', 'wo_ex_images'];
       for (let i = 0; i < dictKeys.length; i++) {
         const v = parseOf(dictKeys[i]);
         if (v !== undefined && !isDict(v)) return false;
@@ -14451,9 +14452,10 @@
       return;
     }
     try {
-      // 既存の wo_ キーと完了音の設定を全削除
-      // （完了音は、読み込むデータに無ければ初期の音に戻す。残すと、他の設定だけが入れ替わる）
-      Object.keys(backup).forEach(k => { if (k.startsWith('wo_') || k === 'soundType') localStorage.removeItem(k); });
+      // 既存の wo_ キーを全削除
+      // （完了音は、読み込むデータに入っている時だけ下の書き込みで入れ替わる。
+      //   以前に書き出したバックアップには完了音が入っていないので、その時は今の音を残す）
+      Object.keys(backup).forEach(k => { if (k.startsWith('wo_')) localStorage.removeItem(k); });
       // インポートデータで上書き
       importKeys.forEach(k => localStorage.setItem(k, imported[k]));
     } catch (e) {
@@ -23679,7 +23681,7 @@
       }
     } catch (err) {
       // 容量不足で設定へ書けなかった時は知らせる（今の画面には出るが、次回には残らない）
-      try { if (isQuotaError(err)) toast(SAVE_FAIL_MSG); } catch (_) { /* noop */ }
+      if (isQuotaError(err)) setTimeout(() => { try { toast(SAVE_FAIL_MSG); } catch (_) { /* noop */ } }, 0);
     }
   }
 
