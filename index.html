@@ -9425,6 +9425,7 @@
       let changed = false;
       snap.workoutSession.exercises.forEach(s => {
         if (s && s.swappedFrom && s.name === oldName) { s.name = newName; changed = true; }
+        if (s && s.swappedFrom === oldName) { s.swappedFrom = newName; changed = true; }
       });
       if (changed) setSuspendRaw(JSON.stringify(snap));
     } catch (_) { /* noop */ }
@@ -17029,8 +17030,8 @@
       }
       const allRecorded = ex.setRecords.length >= totalSets;
       const isCompleted = ex.judge === 'ok';
-      const showSelected = allRecorded && !isCompleted;
-      const isDisabled = isCompleted || !allRecorded;
+      const showSelected = allRecorded && !isCompleted && ex.judge !== 'skip';
+      const isDisabled = isCompleted || !allRecorded || ex.judge === 'skip';
       return `<button class="nav-btn-step go ${showSelected ? 'selected' : ''}" onclick="coreStepGo(${idx})" ${isDisabled ? 'disabled' : ''}><span class="nav-btn-icon">✓</span>完了</button>`;
     })();
     if (workoutSession.oneOff) {
@@ -22819,6 +22820,12 @@
         toast('同名の種目が既にあります');
         return;
       }
+      // ワークアウトに同じ名前の種目（すでに入れた代替・今回だけの種目）がある時も入れない
+      if (workoutSession && Array.isArray(workoutSession.exercises)
+          && workoutSession.exercises.some(e => e && e.name === exerciseData.name)) {
+        toast('同名の種目が既にあります');
+        return;
+      }
       if (menuId) addSwapCandidate(menuId, candidate);
       // 元の種目はスキップ状態にして残し、新規カードとして直下に挿入
       const origEx = workoutSession.exercises[exIdx];
@@ -27572,6 +27579,14 @@
     } else {
       // 画面へ戻った時：ホームを開いたまま日付が変わっていれば、今日の表示に作り直す
       try { if (typeof refreshHomeIfDateChanged === 'function') refreshHomeIfDateChanged(); } catch (_) {}
+      // 履歴を開いたまま日付が変わっていたら、カレンダーも今日に合わせる
+      try {
+        if (document.querySelector('#screen-history.active')) {
+          const prevYmd = calStateYmd;
+          resetCalendarIfDateChanged();
+          if (calStateYmd !== prevYmd) renderCalendar();
+        }
+      } catch (_) {}
     }
   });
   window.addEventListener('pagehide', () => {
