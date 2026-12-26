@@ -18760,6 +18760,9 @@
           ex.judge = null;
           ex.duration = null;
         }
+        if ((ex.core || ex.other) && coreTimers[pickerContext.exIdx] && ex.setRecords.length >= ex.currentSets) {
+          clearCoreTimerState(pickerContext.exIdx);
+        }
         syncAfterSetCountChange(ex, isMaxSetIndex(ex, (ex.setRecords || []).length));
         closePicker();
         renderExerciseList();
@@ -20764,6 +20767,7 @@
 
   // メニュー編集中の undo スタック（モーダル開閉でリセット）
   let undoStack = [];
+  let _undoShifted = null; // 直前の控えを取った時に上限で押し出された一番古い控え
   const UNDO_MAX = 20;
 
   function openMenuEditor(menuId) {
@@ -20793,7 +20797,12 @@
       swapRemoved: JSON.parse(JSON.stringify(loadSwapRemoved()))
     };
     undoStack.push(snapshot);
-    if (undoStack.length > UNDO_MAX) undoStack.shift();
+    _undoShifted = (undoStack.length > UNDO_MAX) ? undoStack.shift() : null;
+  }
+  // 直前に取った控えを取り消す（何も変えずに終わった時用）。上限で押し出された一番古い控えも戻す
+  function dropUndoSnapshot() {
+    undoStack.pop();
+    if (_undoShifted) { undoStack.unshift(_undoShifted); _undoShifted = null; }
   }
 
   // メニュー編集で種目名を変えた時、その種目の「前回記録」・過去の記録・画像を新しい名前へ引き継ぐ
@@ -21549,8 +21558,8 @@
       // 代替種目からの移動
       const swapList = getSwapCandidatesByMenu(menuId);
       const target = swapList[exIdx];
-      if (!target) { undoStack.pop(); closeExMoveModal(); return; }
-      if (dest === 'swap') { undoStack.pop(); closeExMoveModal(); return; } // 同じ場所
+      if (!target) { dropUndoSnapshot(); closeExMoveModal(); return; }
+      if (dest === 'swap') { dropUndoSnapshot(); closeExMoveModal(); return; } // 同じ場所
       // メインまたは保管に追加
       const exercises = [...getMenuExercises(menuId)];
       const newEx = {
@@ -21578,7 +21587,7 @@
         ? exercises.some(e => e && e.name === target.name && e.stored)
         : exercises.some(e => e && e.name === target.name && !e.stored);
       if (dup) {
-        undoStack.pop();
+        dropUndoSnapshot();
         closeExMoveModal();
         toast('同名の種目が既にあります');
         return;
@@ -21594,7 +21603,7 @@
       // 移動先の区分に同名の種目がある時は移さない（同名が並ぶと「前回」の記録を取り合う）
       if ((dest === 'main' || dest === 'storage')
           && exercises.some((e, i) => i !== exIdx && e && e.name === ex.name && (!!e.stored === (dest === 'storage')))) {
-        undoStack.pop();
+        dropUndoSnapshot();
         closeExMoveModal();
         toast('同名の種目が既にあります');
         return;
@@ -25355,7 +25364,8 @@
     // 未代替時：「現在：xxx」/ 代替済み時：「元：xxx」（元に戻す意味）
     origBtn.textContent = (!ex.swappedFrom ? '現在：' : '元：') + ex.originalName;
     origBtn.onclick = () => {
-      restorePastEntryOriginal(idx);
+      // 代替していない時は、いまの入力をそのまま残して閉じる
+      if (ex.swappedFrom) restorePastEntryOriginal(idx);
       closePastEntrySwapModal();
     };
     list.appendChild(origBtn);
@@ -25522,8 +25532,25 @@
     // 保存対象の種目を組み立て
     const exercises = [];
     let recordedCount = 0;
-    // 回数だけ入っていて重量が空のセットがある種目（黙って記録から落とさず、保存前に知らせる）
-    let missingWeightName = null;
+    // 入力が足りないセットがある種目（黙って記録から落とさず、保存前に知らせる）。
+    // 知らせるのは「後ろに入力済みのセットがある行」と「入力済みのセットが1つも無い時」だけ。
+    // 最後の行を空けておく入れ方（行わなかったセット）はこれまで通り記録しないだけにする。
+    let entryProblem = null;
+    const pastEntryBlockProblem = (arr, n) => {
+      const st = [];
+      let lastFull = -1;
+      for (let s = 0; s < n; s++) {
+        const v = (arr && arr[s]) || {};
+        const hasW = v.weight !== undefined && !isNaN(v.weight);
+        const hasR = v.reps !== undefined && !isNaN(v.reps) && v.reps > 0;
+        st.push(hasW && hasR ? 'full' : hasR ? '重量' : hasW ? '回数' : '');
+        if (hasW && hasR) lastFull = s;
+      }
+      for (let s = 0; s < n; s++) {
+        if ((st[s] === '重量' || st[s] === '回数') && (lastFull < 0 || s < lastFull)) return st[s];
+      }
+      return '';
+    };
 
     pastEntryContext.exercises.forEach(ex => {
       if (!ex.enabled) return;
@@ -25679,9 +25706,12 @@
         // 通常セット
         const totalSets = ex.currentSets || 1;
         const internalSets = ex.bilateral ? totalSets * 2 : totalSets;
+        if (!entryProblem) {
+          const what = pastEntryBlockProblem(ex.setData, internalSets);
+          if (what) entryProblem = `「${ex.name}」に${what}が未入力のセットがあります`;
+        }
         for (let s = 0; s < internalSets; s++) {
           const v = ex.setData[s] || {};
-          if (v.reps > 0 && (v.weight === undefined || isNaN(v.weight)) && !missingWeightName) missingWeightName = ex.name;
           if (v.weight !== undefined && v.reps !== undefined && !isNaN(v.weight) && !isNaN(v.reps) && v.reps > 0) {
             const judge = v.judge || 'ok';
             if (judge === 'keep') hasKeep = true;
@@ -25708,9 +25738,12 @@
           const mt = ex.maxTraining;
           const maxInternalSets = mt.sets || 1;
           const maxRecs = [];
+          if (!entryProblem) {
+            const what = pastEntryBlockProblem(ex.maxSetData, maxInternalSets);
+            if (what) entryProblem = `「${ex.name}」に${what}が未入力のセットがあります`;
+          }
           for (let s = 0; s < maxInternalSets; s++) {
             const v = ex.maxSetData[s] || {};
-            if (v.reps > 0 && (v.weight === undefined || isNaN(v.weight)) && !missingWeightName) missingWeightName = ex.name;
             if (v.weight !== undefined && v.reps !== undefined && !isNaN(v.weight) && !isNaN(v.reps) && v.reps > 0) {
               const judge = v.judge || 'ok';
               if (judge === 'keep') hasKeep = true;
@@ -25733,6 +25766,13 @@
             }
           }
           maxRecCount = maxRecs.length;
+          if (ex.bilateral && !entryProblem) {
+            const firstCnt = (mt.position === 'before') ? maxRecs.length : setRecs.length;
+            const secondCnt = (mt.position === 'before') ? setRecs.length : maxRecs.length;
+            if (firstCnt % 2 === 1 && secondCnt > 0) {
+              entryProblem = `「${ex.name}」に左右の片方だけのセットがあります`;
+            }
+          }
           // position に応じて MAX を前/後に配置
           if (mt.position === 'before') {
             exRecord.setRecords = maxRecs.concat(setRecs);
@@ -25766,6 +25806,7 @@
           if (exRecord.maxTraining && exRecord.maxTraining.enabled) {
             if (maxRecCount > 0) exRecord.maxTraining.sets = evenUp(maxRecCount);
             else exRecord.maxTraining.enabled = false;
+            if (maxRecCount > 0 && setRecs.length === 0) exRecord.maxTraining.position = 'before';
           }
         }
         exercises.push(exRecord);
@@ -25773,8 +25814,8 @@
       }
     });
 
-    if (missingWeightName) {
-      toast(`「${missingWeightName}」に重量が未入力のセットがあります`);
+    if (entryProblem) {
+      toast(entryProblem);
       return;
     }
 
