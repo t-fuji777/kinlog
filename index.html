@@ -9125,6 +9125,10 @@
   (function suppressErrorDisplay() {
     try {
       window.addEventListener('error', function(e) {
+        // 容量不足で保存できなかった時は、押しても何も起きないままにせず知らせる
+        try {
+          if (e && isQuotaError(e.error) && typeof toast === 'function') toast(SAVE_FAIL_MSG);
+        } catch(_) {}
         try { e.preventDefault(); } catch(_) {}
         try { e.stopPropagation(); } catch(_) {}
         return true;
@@ -9314,6 +9318,65 @@
       showScreen(target);
     }
   }
+  // ---------- 容量がいっぱいの時の扱い ----------
+  const SAVE_FAIL_MSG = '⚠︎ 保存に失敗しました（容量不足の可能性）';
+  let draftFailWarned = false;   // 途中の控えを書けなかったことを知らせ済みか
+  let finishFreesSuspend = false; // 一時保管分を記録として保存している最中か
+  function isQuotaError(er) {
+    return !!(er && (er.name === 'QuotaExceededError' || er.name === 'NS_ERROR_DOM_QUOTA_REACHED' || er.code === 22 || er.code === 1014));
+  }
+  // 指定の文字数ぶんの空きが端末にあるか（書いてすぐ消して確かめる）
+  function hasStorageRoom(chars) {
+    if (isAdminMode) return true;
+    const K = 'kinlog_room_probe';
+    try {
+      localStorage.setItem(K, new Array(Math.max(1, Math.ceil(chars)) + 1).join('x'));
+      localStorage.removeItem(K);
+      return true;
+    } catch (e) {
+      try { localStorage.removeItem(K); } catch (_) {}
+      return false;
+    }
+  }
+  // 種目名の変更で増える分が入るかを、書き始める前に確かめる
+  // （途中まで書いて止まると、メニューと過去の記録で名前が食い違い、「前回」が出なくなる）
+  function hasRoomForRename(menuId, oldName, newName) {
+    if (isAdminMode) return true;
+    try {
+      const g = String(newName).length - String(oldName).length;
+      if (g <= 0) return true;
+      const needle = JSON.stringify(String(oldName));
+      let hits = 0;
+      ['wo_history', 'wo_lastweights', 'wo_custom_menus', 'wo_user_menus', 'wo_swap_pool', 'wo_swap_removed', 'wo_ex_images', SUSPEND_KEY, DRAFT_KEY].forEach(k => {
+        const v = localStorage.getItem(k);
+        if (v) hits += v.split(needle).length - 1;
+      });
+      let menuGrow = 0;
+      try {
+        if (menuId && !loadCustomMenus()[menuId]) menuGrow = JSON.stringify(getMenuExercises(menuId) || []).length + 200;
+      } catch (e) { /* noop */ }
+      return hasStorageRoom(g * (hits + 4) + menuGrow + 1024);
+    } catch (e) { return true; }
+  }
+  // 保存先に入らない時、同じワークアウトの控え（下書き・一時保管）が場所を取っていることがある。
+  // 控えを一度外して保存し直し、それでも入らなければ控えを元に戻す
+  function retrySaveFreeing(keys, saveFn) {
+    if (isAdminMode) return false;
+    const held = {};
+    try {
+      keys.forEach(k => { const v = localStorage.getItem(k); if (v != null) held[k] = v; });
+    } catch (e) { return false; }
+    if (!Object.keys(held).length) return false;
+    try {
+      Object.keys(held).forEach(k => localStorage.removeItem(k));
+      saveFn();
+      return true;
+    } catch (e) {
+      Object.keys(held).forEach(k => { try { localStorage.setItem(k, held[k]); } catch (_) {} });
+      return false;
+    }
+  }
+
   function saveWorkoutDraft() {
     try {
       // テストモード中は端末の下書きに書き込まない（仮の記録が本番の復元確認に出てしまうため）
@@ -9355,7 +9418,18 @@
           && typeof editUnjudgedNames !== 'undefined') ? editUnjudgedNames : null
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-    } catch (_) { /* noop */ }
+      draftFailWarned = false;
+    } catch (err) {
+      // 容量不足で控えを書けない時は一度だけ知らせる
+      // （気づかないまま続けると、アプリが落ちた時に途中の記録を戻せない）
+      try {
+        if (isQuotaError(err) && !draftFailWarned) {
+          draftFailWarned = true;
+          // 操作そのものの表示（「開始」など）に上書きされないよう、その後に出す
+          setTimeout(() => { try { toast('⚠︎ 容量不足のため、途中の記録を控えられません'); } catch (_) { /* noop */ } }, 0);
+        }
+      } catch (_) { /* noop */ }
+    }
   }
   function loadWorkoutDraft() {
     try {
@@ -9503,7 +9577,13 @@
         timerAccumulatedMs: totalMs,
         timerWasRunning: !!elapsedStartMs
       };
-      setSuspendRaw(JSON.stringify(snap));
+      const snapRaw = JSON.stringify(snap);
+      try {
+        setSuspendRaw(snapRaw);
+      } catch (e1) {
+        // 同じ内容の下書きが場所を取っていて入らないことがあるので、下書きを外して保管し直す
+        if (!retrySaveFreeing([DRAFT_KEY], () => setSuspendRaw(snapRaw))) return false;
+      }
     } catch (_) { return false; }
     // 保管できたのでクラッシュ復帰用の下書きは不要（残すと次回起動時に復元確認が出る）
     clearWorkoutDraft();
@@ -9583,6 +9663,23 @@
       if (s.sessionOnly && di >= 0) delete s.sessionOnly;
       if (s.swappedFrom || s.sessionOnly || hasProg(s)) {
         // 記録を付け始めた種目・代替種目・今回だけの種目は保管時のまま（記録を失わない）
+        // ただし位置とURLは記録ではなく設定なので、保管中に設定で変えた内容に合わせる
+        // （古いままだと、再開後にカードで位置を触った時に、設定で変えた内容を上書きしてしまう）。
+        // テストモードは設定の変更が保存されないので、カードの内容のままにする
+        if (!isAdminMode) {
+          try {
+            let src = null;
+            if (di >= 0) src = defs[di];
+            else if (s.swappedFrom) src = (getSwapCandidatesByMenu(menuId) || []).find(c => c && c.name === s.name) || null;
+            if (src) {
+              const pl = getPositionList(src);
+              s.positionList = (Array.isArray(pl) && pl.length > 0) ? pl.map(p => ({ ...p })) : null;
+              s.positions = null;
+              s.position = null;
+              s.url = src.url || null;
+            }
+          } catch (e) { /* noop */ }
+        }
         out.push(s); outDefIdx.push(di);
       } else if (di >= 0) {
         // まだ始めていない種目は編集後の設定で作り直す
@@ -9628,7 +9725,10 @@
     elapsedAccumulatedMs = (typeof snap.timerAccumulatedMs === 'number' && snap.timerAccumulatedMs > 0) ? snap.timerAccumulatedMs : 0;
     elapsedStartMs = null;
     // 保存できた時だけ一時保管を消す（保存に失敗・取り消しの時は保管を残す）
-    if (finishWorkout() === true) {
+    let finished = false;
+    finishFreesSuspend = !fromDraft;
+    try { finished = (finishWorkout() === true); } finally { finishFreesSuspend = false; }
+    if (finished) {
       if (!fromDraft) clearSuspendedWorkout();
       // 保存したのは過去の日付の記録。後から足した新しい日付の記録より上に並ぶと、
       // ホームの「前回の記録」や記録一覧の順が狂うので、日付の新しい順に並べ直す
@@ -10219,7 +10319,11 @@
   }
   function loadHistory() {
     if (isAdminMode && adminMockHistory) return adminMockHistory.slice();
-    try { return JSON.parse(localStorage.getItem('wo_history') || '[]'); } catch { return []; }
+    try {
+      const h = JSON.parse(localStorage.getItem('wo_history') || '[]');
+      // 配列でない値や、記録の形をしていない要素は使わない（そのまま使うと画面の表示や保存が止まる）
+      return Array.isArray(h) ? h.filter(s => s && typeof s === 'object' && !Array.isArray(s)) : [];
+    } catch { return []; }
   }
   function saveHistory(h) {
     if (isAdminMode) return; // 管理者モード中は保存しない
@@ -10791,6 +10895,7 @@
     p.scheduleMode = mode;
     if (mode === 'manual' && !p.manualSchedule) p.manualSchedule = {};
     saveProfile(p);
+    settlePriorityBanner();
     renderSettings();
     renderWeekStrip();
     renderRecommend();
@@ -11252,9 +11357,15 @@
         next.push(session);
       });
       // 控え → 履歴 → フラグの順に保存する（途中で失敗しても記録を失わず、次回やり直せる）
-      localStorage.setItem('wo_mig_cable_oh_1004_backup', JSON.stringify(backup));
-      localStorage.setItem('wo_history', JSON.stringify(next));
-      localStorage.setItem('wo_mig_cable_oh_1004', 'done');
+      try {
+        localStorage.setItem('wo_mig_cable_oh_1004_backup', JSON.stringify(backup));
+        localStorage.setItem('wo_history', JSON.stringify(next));
+        localStorage.setItem('wo_mig_cable_oh_1004', 'done');
+      } catch (e) {
+        // 書けなかった時は何も消さず、消せなかったことを知らせる（次回また確認する）
+        try { toast(SAVE_FAIL_MSG); } catch (_) { /* noop */ }
+        return false;
+      }
       try { toast('「' + approved.map(f => f.name).join('」「') + '」を削除しました'); } catch (e) { /* noop */ }
       return true;
     } catch (e) { return false; }
@@ -11512,7 +11623,7 @@
     }
     // 経過時間計：履歴サマリーと完全に同じ計算（setRecordsの有無に関係なく全種目のdurationを合計）
     const totalDuration = (lastSession && Array.isArray(lastSession.exercises))
-      ? lastSession.exercises.reduce((sum, ex) => sum + (Number(ex.duration) || 0), 0)
+      ? lastSession.exercises.reduce((sum, ex) => sum + ((ex && ex.judge !== 'skip') ? (Number(ex.duration) || 0) : 0), 0)
       : 0;
     // 総時間：履歴の totalSeconds と同じ
     const totalSeconds = (lastSession && typeof lastSession.totalSeconds === 'number') ? lastSession.totalSeconds : 0;
@@ -11797,7 +11908,7 @@
     }
     // 経過時間計：履歴サマリーと完全に同じ計算（setRecordsの有無に関係なく全種目のdurationを合計）
     const totalDuration = (displaySession && Array.isArray(displaySession.exercises))
-      ? displaySession.exercises.reduce((sum, ex) => sum + (Number(ex.duration) || 0), 0)
+      ? displaySession.exercises.reduce((sum, ex) => sum + ((ex && ex.judge !== 'skip') ? (Number(ex.duration) || 0) : 0), 0)
       : 0;
     // 総時間：履歴の totalSeconds と同じ
     const totalSeconds = (displaySession && typeof displaySession.totalSeconds === 'number') ? displaySession.totalSeconds : 0;
@@ -12419,6 +12530,16 @@
   }
 
   // 完了：現在の順序で確定（保存は既に済んでいる）
+  // 並び替え後の「キャンセル／完了」バナーが出たままの時に、確定済みとして静かに片づける
+  function settlePriorityBanner() {
+    try {
+      if (reorderMode || !dragOriginalOrder.length) return;
+      if (window._reorderBannerTimer) { clearTimeout(window._reorderBannerTimer); window._reorderBannerTimer = null; }
+      dragOrder = [];
+      dragOriginalOrder = [];
+      hideReorderBanner();
+    } catch (e) { /* noop */ }
+  }
   function finishPriorityDrag() {
     if (window._reorderBannerTimer) { clearTimeout(window._reorderBannerTimer); window._reorderBannerTimer = null; }
     reorderMode = false;
@@ -12729,8 +12850,8 @@
   function saveQuickButtons(list) {
     const clean = sanitizeQuickButtons(list);
     // テストモードは端末に保存しない（テストモード中だけメモリに保持）
-    if (isAdminMode) { adminQuickButtons = quickClone(clean); return; }
-    try { localStorage.setItem(QUICK_BTN_KEY, JSON.stringify(clean)); } catch (e) {}
+    if (isAdminMode) { adminQuickButtons = quickClone(clean); return true; }
+    try { localStorage.setItem(QUICK_BTN_KEY, JSON.stringify(clean)); return true; } catch (e) { return false; }
   }
 
   // ホーム下部のボタン行を描く。0個の時は「新規作成」だけ、1個以上あれば右端に追加(＋)。4個で追加は出さない
@@ -12881,10 +13002,10 @@
     const name = normalizeQuickName(input ? input.value : '') || QUICK_TYPES[type].label;
     const id = 'q' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
     list.push({ id, name, type, settings: null, view: null });
-    saveQuickButtons(list);
+    const savedOk = saveQuickButtons(list);
     closeQuickModal();
     renderQuickButtons();
-    toast(`「${name}」を追加しました`);
+    toast(savedOk ? `「${name}」を追加しました` : SAVE_FAIL_MSG);
   }
 
   // ----- 長押しメニュー：名称変更・削除 -----
@@ -12924,10 +13045,10 @@
     const b = list.find(x => x.id === id);
     if (!b) { closeQuickModal(); renderQuickButtons(); return; }
     b.name = name;
-    saveQuickButtons(list);
+    const savedOk = saveQuickButtons(list);
     closeQuickModal();
     renderQuickButtons();
-    toast('名前を変更しました');
+    toast(savedOk ? '名前を変更しました' : SAVE_FAIL_MSG);
   }
   function openQuickDelete() {
     const id = quickModalCtx && quickModalCtx.id;
@@ -13176,10 +13297,10 @@
     }
     workoutSession.oneOffView = view;
     document.body.classList.toggle('oneoff-hiit', type === 'hiit');
-    saveOneOffSettings();
+    const viewSaved = saveOneOffSettings();
     closeQuickModal();
     renderExerciseList();
-    toast('表示を変更しました');
+    toast(viewSaved === false ? SAVE_FAIL_MSG : '表示を変更しました');
   }
 
   // 単発の設定（速度・傾斜・時間・本数など）と表示設定を、起動元のボタンに保存。次回そのボタンで復元される
@@ -13211,7 +13332,7 @@
     }
     btn.view = (workoutSession.oneOffView && typeof workoutSession.oneOffView === 'object')
       ? quickClone(workoutSession.oneOffView) : null;
-    saveQuickButtons(list);
+    return saveQuickButtons(list);
   }
 
   // 単発ワークアウト用にワークアウト画面のクロームを切り替える。
@@ -13484,9 +13605,44 @@
     totalEl.textContent = '5 MB';
     pctEl.textContent = '(' + pct.toFixed(1) + '%)';
 
-    // 残り年数を計算してinfo行の右端に表示
+    // 残り年数を計算してinfo行の右端に表示。
+    // 1か月に増える量は、この端末の実際の記録から出す（固定の目安だと実際の3倍ほど長く出ていた）。
+    // 1回分の大きさ × 1か月の回数。回数は直近12週間の実績、記録が少ない時は週のトレーニング日数から出す
     const remaining = Math.max(0, totalLimit - totalBytes);
-    const monthlyUse = 54 * 1024; // 54KB/月
+    let monthlyUse = 0;
+    try {
+      let daysPerWeek = 3;
+      try {
+        const prof = JSON.parse(localStorage.getItem('wo_profile') || '{}');
+        if (prof && Array.isArray(prof.availableDays) && prof.availableDays.length) daysPerWeek = prof.availableDays.length;
+      } catch (e) { /* noop */ }
+      let hist = [];
+      try { hist = JSON.parse(localStorage.getItem('wo_history') || '[]'); } catch (e) { hist = []; }
+      if (!Array.isArray(hist)) hist = [];
+      let perWorkout = 12 * 1024;             // 1回分の大きさ（記録が無い時の目安）
+      let perMonth = daysPerWeek * 4.35;      // 1か月の回数（記録が少ない時は、週のトレーニング日数から）
+      if (hist.length > 0) {
+        // 1回分の大きさ：新しい方から最大30件の平均（中身の無い記録だけの時に極端な年数にしない）
+        const recent = hist.slice(0, 30);
+        perWorkout = Math.max(JSON.stringify(recent).length * 2 / recent.length, 2 * 1024);
+        // 1か月の回数：直近12週間に実際に付けた記録の数から出す（8件以上あり、4週間以上にわたる時）。
+        // 期間を直近に限るのは、昔の日付を1件足しただけで年数が何倍にも延びないようにするため
+        const now = Date.now();
+        let inWin = 0, oldestInWin = now;
+        hist.forEach(s => {
+          const t = new Date(s && s.date).getTime();
+          if (!isFinite(t)) return;
+          const age = (now - t) / 86400000;
+          if (age < 0 || age > 84) return;
+          inWin++;
+          if (t < oldestInWin) oldestInWin = t;
+        });
+        const winDays = (now - oldestInWin) / 86400000;
+        if (inWin >= 8 && winDays >= 28) perMonth = inWin / winDays * 30.44;
+      }
+      monthlyUse = perWorkout * perMonth;
+    } catch (e) { monthlyUse = 0; }
+    if (!(monthlyUse > 0)) monthlyUse = 150 * 1024;
     const monthsLeft = Math.floor(remaining / monthlyUse);
     const yearsLeft = (monthsLeft / 12).toFixed(1);
     const remainingEl = document.getElementById('storageMeterRemaining');
@@ -14214,6 +14370,11 @@
         toast('✗ データ形式が正しくありません');
         return;
       }
+      // 中身の形が違うものは受け付けない（読み込んだ後に、画面が出ない・保存できない状態になるのを防ぐ）
+      if (!isImportDataShapeOk(parsed.data)) {
+        toast('✗ データ形式が正しくありません');
+        return;
+      }
       pendingImportData = parsed;
       document.getElementById('importFileName').textContent = sourceLabel || '読み込み';
       document.getElementById('importDataModal').classList.remove('show');
@@ -14222,6 +14383,32 @@
       console.error('import parse error:', err);
       toast('✗ データ形式が正しくありません');
     }
+  }
+
+  // 読み込むデータの形の確認。記録は「記録の配列」、設定類は「名前と値の組」であること。
+  // メニューの番号や色に、画面の部品を壊す文字（引用符や山かっこ等）が入っているものも受け付けない
+  function isImportDataShapeOk(data) {
+    try {
+      const parseOf = (k) => (typeof data[k] === 'string') ? JSON.parse(data[k]) : undefined;
+      const isDict = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+      const hist = parseOf('wo_history');
+      if (hist !== undefined) {
+        if (!Array.isArray(hist)) return false;
+        if (!hist.every(s => isDict(s))) return false;
+      }
+      const dictKeys = ['wo_profile', 'wo_lastweights', 'wo_custom_menus', 'wo_user_menus', 'wo_swap_pool',
+        'wo_swap_removed', 'wo_menu_colors', 'wo_menu_name_overrides', 'wo_deleted_defaults', 'wo_ex_images'];
+      for (let i = 0; i < dictKeys.length; i++) {
+        const v = parseOf(dictKeys[i]);
+        if (v !== undefined && !isDict(v)) return false;
+      }
+      const unsafe = /['"<>&`\\\s]/;
+      const menus = parseOf('wo_user_menus');
+      if (menus && Object.keys(menus).some(id => unsafe.test(id))) return false;
+      const colors = parseOf('wo_menu_colors');
+      if (colors && Object.keys(colors).some(id => typeof colors[id] !== 'string' || /["<>]/.test(colors[id]))) return false;
+      return true;
+    } catch (e) { return false; }
   }
 
   function closeImportDataModal() {
@@ -14264,8 +14451,9 @@
       return;
     }
     try {
-      // 既存の wo_ キーを全削除
-      Object.keys(backup).forEach(k => { if (k.startsWith('wo_')) localStorage.removeItem(k); });
+      // 既存の wo_ キーと完了音の設定を全削除
+      // （完了音は、読み込むデータに無ければ初期の音に戻す。残すと、他の設定だけが入れ替わる）
+      Object.keys(backup).forEach(k => { if (k.startsWith('wo_') || k === 'soundType') localStorage.removeItem(k); });
       // インポートデータで上書き
       importKeys.forEach(k => localStorage.setItem(k, imported[k]));
     } catch (e) {
@@ -19267,6 +19455,9 @@
 
   // 種目名タップ → 画像あれば表示、なければアクションメニュー（登録/名前変更）
   function openExerciseImage(exerciseName, exIdx) {
+    // 順番の並び替え中は開かない（並び替えの「元に戻す」と名前変更が重なると、
+    // カードだけ古い名前に戻り、その日の記録が古い名前で保存される）
+    if (reorderMode) return;
     const image = getExerciseImage(exerciseName);
     if (image) {
       showImageViewer(exerciseName, image, exIdx);
@@ -19448,6 +19639,10 @@
         .some(e => e && e.name === newName);
       if (taken) { toast('同名の種目が既にあります'); return; }
     } catch (e) { /* noop */ }
+    if (!hasRoomForRename(workoutSession && workoutSession.menuId, oldName, newName)) {
+      toast('⚠︎ 保存に失敗しました（容量不足の可能性）。名前は変えていません');
+      return;
+    }
     if (renameExercise(oldName, newName, exIdx) === false) {
       toast('⚠︎ 保存に失敗しました（容量不足の可能性）。名前は変えていません');
       return;
@@ -19767,8 +19962,10 @@
     if (isAdminMode) return {}; // テストモード時は代替種目を空に
     // スキーマバージョン確認。合わなければ初期化。
     if (localStorage.getItem('wo_swap_pool_ver') !== SWAP_POOL_SCHEMA_VERSION) {
-      localStorage.setItem('wo_swap_pool', '{}');
-      localStorage.setItem('wo_swap_pool_ver', SWAP_POOL_SCHEMA_VERSION);
+      try {
+        localStorage.setItem('wo_swap_pool', '{}');
+        localStorage.setItem('wo_swap_pool_ver', SWAP_POOL_SCHEMA_VERSION);
+      } catch (e) { /* 書けない時は次回やり直す */ }
       return {};
     }
     try {
@@ -20190,7 +20387,8 @@
       workoutSession.exercises.push(sx);
       added++;
     });
-    if (srcChanged) setMenuExercises(srcId, srcExs);
+    // 取り込み元へ記録リンクを書けなくても（容量不足）、取り込んだ種目は画面に出す
+    if (srcChanged) { try { setMenuExercises(srcId, srcExs); } catch (e) { /* noop */ } }
     // 新しく付けた記録リンクへ既存履歴を載せ替え、取り込んだ種目にすぐ前回記録が出るようにする
     try { if (!isAdminMode) rebuildLastWeightsFromHistory(loadHistory()); } catch (e) { /* noop */ }
     renderExerciseList();
@@ -20953,6 +21151,9 @@
     const profile = getProfile() || {};
     profile.customPriority = newOrder;
     saveProfile(profile);
+    // 割り当ての並び替えの「キャンセル／完了」が出たままなら片づける
+    // （残すと、キャンセルを押した時にこの並び替えまで一緒に取り消される）
+    settlePriorityBanner();
     // 設定画面を再描画（週間スケジュールの自動割当も更新される）
     if (typeof renderSettings === 'function') {
       try { renderSettings(); } catch (e) {}
@@ -21112,14 +21313,25 @@
       icon: '',
       exercises: []
     };
-    saveUserMenus(userMenus);
+    try {
+      saveUserMenus(userMenus);
 
-    // プロファイルのcustomPriorityに追加
-    const p = getProfile();
-    if (p) {
-      if (!Array.isArray(p.customPriority)) p.customPriority = [];
-      if (!p.customPriority.includes(id)) p.customPriority.push(id);
-      saveProfile(p);
+      // プロファイルのcustomPriorityに追加
+      const p = getProfile();
+      if (p) {
+        if (!Array.isArray(p.customPriority)) p.customPriority = [];
+        if (!p.customPriority.includes(id)) p.customPriority.push(id);
+        saveProfile(p);
+      }
+    } catch (e) {
+      // 途中で保存できなかった時は作りかけのメニューを取り消す
+      // （画面が閉じないまま、押すたびに同じ名前のメニューが増えるのを防ぐ）
+      try {
+        const um = loadUserMenus();
+        if (um[id]) { delete um[id]; saveUserMenus(um); }
+      } catch (_) { /* noop */ }
+      toast(SAVE_FAIL_MSG);
+      return;
     }
 
     closeAddMenuModal();
@@ -21143,7 +21355,8 @@
     // 開くと直前に見ていた別のメニューの内容がそのまま表示されていた）
     if (!menuId || !getMenu(menuId)) return;
     // 履歴から代替プールを同期（最新の代替種目も反映される）
-    syncSwapPoolFromHistory();
+    // 保存できない時（容量不足）でも、編集画面は開けるようにする
+    try { syncSwapPoolFromHistory(); } catch (e) { /* noop */ }
     currentEditorMenuId = menuId;
     undoStack = []; // モーダル開始時にクリア
     renderMenuEditor();
@@ -21277,12 +21490,32 @@
       toast('戻せる操作がありません');
       return;
     }
-    const snap = undoStack.pop();
+    const snap = undoStack[undoStack.length - 1];
     if (snap.allMenus) {
       // 全メニュー・全代替プールを操作前の状態へ丸ごと復元
       // （リンク先メニューへの伝播や複製元への自動追加も一緒に取り消される）
-      saveCustomMenus(snap.allMenus);
-      saveSwapPool(snap.allSwap || {});
+      // 保存できなかった時は、片方だけ戻った状態にせず、戻す前にそろえ直して中止する（控えは残す）
+      let prevMenusRaw = null, prevPoolRaw = null;
+      if (!isAdminMode) {
+        try {
+          prevMenusRaw = localStorage.getItem('wo_custom_menus');
+          prevPoolRaw = localStorage.getItem('wo_swap_pool');
+        } catch (e) { /* noop */ }
+      }
+      try {
+        saveCustomMenus(snap.allMenus);
+        saveSwapPool(snap.allSwap || {});
+      } catch (e) {
+        if (!isAdminMode) {
+          try {
+            if (prevMenusRaw === null) localStorage.removeItem('wo_custom_menus'); else localStorage.setItem('wo_custom_menus', prevMenusRaw);
+            if (prevPoolRaw === null) localStorage.removeItem('wo_swap_pool'); else localStorage.setItem('wo_swap_pool', prevPoolRaw);
+          } catch (_) { /* noop */ }
+        }
+        renderMenuEditor();
+        toast(SAVE_FAIL_MSG);
+        return;
+      }
       if (snap.swapRemoved) {
         try { saveSwapRemoved(snap.swapRemoved); } catch (e) { /* noop */ }
       }
@@ -21290,6 +21523,7 @@
         try { setSuspendRaw(snap.suspendRaw); } catch (e) { /* noop */ }
       }
     }
+    undoStack.pop();
     // 種目名の変更に合わせて引き継いだ記録も、元の名前へ戻す
     if (snap.renameOp) revertExerciseRename(snap.renameOp);
     renderMenuEditor();
@@ -22000,23 +22234,34 @@
         setMenuExercises(menuId, exercises);
       } else if (dest === 'swap') {
         // メイン本体から代替プールに移動：本体から削除し、swapPoolに追加
+        const beforeMove = exercises.slice();
         exercises.splice(exIdx, 1);
         setMenuExercises(menuId, exercises);
-        addSwapCandidate(menuId, {
-          name: ex.name,
-          weight: (ex.targetWeight !== undefined) ? ex.targetWeight : ex.weight,
-          reps: (ex.targetReps !== undefined) ? ex.targetReps : ex.reps,
-          sets: (ex.targetSets !== undefined) ? ex.targetSets : ex.sets,
-          machineKind: ex.machineKind,
-          // 左右の設定はそのまま使い、MAX・URL・記録リンクは預かっておく（メインへ戻す時に返す）
-          bilateral: !!ex.bilateral,
-          startSide: ex.startSide || 'R',
-          maxTraining: ex.maxTraining ? { ...ex.maxTraining } : null,
-          url: ex.url || null,
-          linkId: ex.linkId || null,
-          // 位置も持ち越す
-          positionList: getPositionList(ex).map(p => ({ ...p }))
-        });
+        try {
+          addSwapCandidate(menuId, {
+            name: ex.name,
+            weight: (ex.targetWeight !== undefined) ? ex.targetWeight : ex.weight,
+            reps: (ex.targetReps !== undefined) ? ex.targetReps : ex.reps,
+            sets: (ex.targetSets !== undefined) ? ex.targetSets : ex.sets,
+            machineKind: ex.machineKind,
+            // 左右の設定はそのまま使い、MAX・URL・記録リンクは預かっておく（メインへ戻す時に返す）
+            bilateral: !!ex.bilateral,
+            startSide: ex.startSide || 'R',
+            maxTraining: ex.maxTraining ? { ...ex.maxTraining } : null,
+            url: ex.url || null,
+            linkId: ex.linkId || null,
+            // 位置も持ち越す
+            positionList: getPositionList(ex).map(p => ({ ...p }))
+          });
+        } catch (e) {
+          // 代替へ書けなかった時はメニューへ戻す（メインにも代替にも無い状態にしない）
+          try { setMenuExercises(menuId, beforeMove); } catch (_) { /* noop */ }
+          dropUndoSnapshot();
+          closeExMoveModal();
+          renderMenuEditor();
+          toast(SAVE_FAIL_MSG);
+          return;
+        }
       }
     }
 
@@ -23054,6 +23299,10 @@
             toast('同名の種目が既にあります');
             return;
           }
+          if (isEditing && curName && !hasRoomForRename(menuId, curName, exerciseData.name)) {
+            toast(SAVE_FAIL_MSG);
+            return;
+          }
         }
       }
       pushUndoSnapshot();
@@ -23257,6 +23506,10 @@
         toast('同名の種目が既にあります');
         return;
       }
+      if (exerciseData.name !== originalName && !hasRoomForRename(menuId, originalName, exerciseData.name)) {
+        toast(SAVE_FAIL_MSG);
+        return;
+      }
       pushUndoSnapshot();
       // 旧名を削除してから新しい内容で追加（名前が変わっても対応）。
       // フォームに無い設定（メインから預かっているMAX・URLなど）は、旧名の登録から引き継ぐ
@@ -23424,7 +23677,10 @@
           if (poolChanged) saveSwapPool(pool);
         }
       }
-    } catch (_) { /* noop */ }
+    } catch (err) {
+      // 容量不足で設定へ書けなかった時は知らせる（今の画面には出るが、次回には残らない）
+      try { if (isQuotaError(err)) toast(SAVE_FAIL_MSG); } catch (_) { /* noop */ }
+    }
   }
 
   // 個別位置の削除
@@ -24108,7 +24364,8 @@
   }
   function saveBodyWeight(v) {
     if (isAdminMode) { adminBodyWeight = v; return; }
-    try { localStorage.setItem(BODY_WEIGHT_KEY, String(v)); } catch (e) { /* noop */ }
+    try { localStorage.setItem(BODY_WEIGHT_KEY, String(v)); }
+    catch (e) { try { if (isQuotaError(e)) toast(SAVE_FAIL_MSG); } catch (_) { /* noop */ } }
   }
   // 種目名に「チンニング」を含む筋トレ種目（補助マシンの「アシスト」は重量の意味が逆になるので除く）
   function isChinningExercise(ex) {
@@ -25542,12 +25799,19 @@
     }
   }
 
+  // 画面を作り直す前に、全部の種目の入力欄の内容を取り込む。
+  // （入力欄にカーソルを置いたまま別の種目のボタンを押すと、打ち込んだ値がまだ確定しておらず、
+  //   押した種目だけ取り込むやり方では、他の種目に打ち込んだ値が消える）
+  function syncAllPastEntryInputs() {
+    if (!pastEntryContext || !Array.isArray(pastEntryContext.exercises)) return;
+    pastEntryContext.exercises.forEach((_, i) => syncPastEntryInputs(i));
+  }
   function changePastEntrySets(idx, delta) {
     if (!pastEntryContext) return;
     const ex = pastEntryContext.exercises[idx];
     if (!ex) return;
     // 入力値を一旦保存してから再描画
-    syncPastEntryInputs(idx);
+    syncAllPastEntryInputs();
     const newSets = Math.max(1, Math.min(20, (ex.currentSets || 1) + delta));
     if (newSets === ex.currentSets) return;
     ex.currentSets = newSets;
@@ -25562,7 +25826,7 @@
     if (!pastEntryContext) return;
     const ex = pastEntryContext.exercises[idx];
     if (!ex || !ex.maxTraining) return;
-    syncPastEntryInputs(idx);
+    syncAllPastEntryInputs();
     const isBilateral = ex.bilateral;
     const currentSets = ex.maxTraining.sets || 1;
     // bilateralの場合、内部的には×2 → UI上のMAXセット数は currentSets/2
@@ -25580,7 +25844,7 @@
     if (!pastEntryContext) return;
     const ex = pastEntryContext.exercises[idx];
     if (!ex || !ex.maxTraining) return;
-    syncPastEntryInputs(idx);
+    syncAllPastEntryInputs();
     ex.maxTraining.position = pos;
     renderPastEntryForm();
   }
@@ -25590,7 +25854,7 @@
     if (!pastEntryContext) return;
     const ex = pastEntryContext.exercises[exIdx];
     if (!ex) return;
-    syncPastEntryInputs(exIdx);
+    syncAllPastEntryInputs();
     const arr = isMax ? ex.maxSetData : ex.setData;
     if (!arr[setIdx]) arr[setIdx] = {};
     arr[setIdx].judge = judge;
@@ -25604,7 +25868,7 @@
     if (!pastEntryContext) return;
     const ex = pastEntryContext.exercises[exIdx];
     if (!ex) return;
-    syncPastEntryInputs(exIdx);
+    syncAllPastEntryInputs();
     const orders = isMax ? ex.maxSideOrders : ex.setSideOrders;
     const defaultStart = ex.startSide || 'R';
     // 対象セットの現在のside（未設定なら defaultStart）
@@ -25777,7 +26041,7 @@
     if (!pastEntryContext) return;
     const ex = pastEntryContext.exercises[idx];
     if (!ex) return;
-    syncPastEntryInputs(idx);
+    syncAllPastEntryInputs();
     pastEntrySwapTargetIdx = idx;
     const modal = document.getElementById('pastEntrySwapModal');
     const list = document.getElementById('pastEntrySwapList');
@@ -26564,8 +26828,13 @@
     try {
       saveHistory(hist);
     } catch (e) {
-      toast('⚠︎ 保存に失敗しました（容量不足の可能性）。記録は消していません');
-      return false;
+      // 同じワークアウトの控え（下書き。一時保管分を保存している時は一時保管も）が
+      // 場所を取っていて入らないことがあるので、控えを外して保存し直す
+      const freeKeys = finishFreesSuspend ? [DRAFT_KEY, SUSPEND_KEY] : [DRAFT_KEY];
+      if (!retrySaveFreeing(freeKeys, () => saveHistory(hist))) {
+        toast('⚠︎ 保存に失敗しました（容量不足の可能性）。記録は消していません');
+        return false;
+      }
     }
     editingHistoryDate = null;
     // セッション完了で履歴に保存されたので下書きはクリア
@@ -26808,7 +27077,7 @@
     const d = new Date(session.date);
     const menu = getMenu(session.menuId);
     const menuName = (menu && menu.name) || session.menuName || '不明';
-    const effSec = (session.exercises || []).reduce((sum, ex) => sum + (Number(ex && ex.duration) || 0), 0);
+    const effSec = (session.exercises || []).reduce((sum, ex) => sum + ((ex && ex.judge !== 'skip') ? (Number(ex.duration) || 0) : 0), 0);
     const totalStr = (typeof session.totalSeconds === 'number' && session.totalSeconds > 0)
       ? formatDuration(session.totalSeconds) : '--:--';
     const activeStr = effSec > 0 ? formatDuration(effSec) : '--:--';
@@ -27094,7 +27363,7 @@
       const menu = getMenu(s.menuId);
       const records = formatSessionRecords(s);
       // 総合計時間＋経過時間合計サマリー（メニュー名の下に常に表示）
-      const effSec = (s.exercises || []).reduce((sum, ex) => sum + (Number(ex.duration) || 0), 0);
+      const effSec = (s.exercises || []).reduce((sum, ex) => sum + ((ex && ex.judge !== 'skip') ? (Number(ex.duration) || 0) : 0), 0);
       const totalStr = (typeof s.totalSeconds === 'number' && s.totalSeconds > 0)
         ? formatDuration(s.totalSeconds) : '--:--';
       const activeStr = effSec > 0 ? formatDuration(effSec) : '--:--';
