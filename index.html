@@ -9551,6 +9551,16 @@
     if (isAdminMode) { adminSuspendedSnap = raw ? JSON.parse(raw) : null; return; }
     if (raw) localStorage.setItem(SUSPEND_KEY, raw); else localStorage.removeItem(SUSPEND_KEY);
   }
+  // 一時保管中のワークアウト（同じメニュー）に、「今回だけ」で足したその名前の種目があるか。
+  // 名前の変更は一時保管中のワークアウトにも反映するので、あると再開した時に同じ名前のカードが二つになる
+  function suspendedHasSessionOnlyName(menuId, name) {
+    if (isAdminMode || !menuId || !name) return false;
+    try {
+      const snap = loadSuspendedWorkout();
+      return !!(snap && snap.workoutSession && snap.workoutSession.menuId === menuId
+        && (snap.workoutSession.exercises || []).some(s => s && s.sessionOnly && s.name === name));
+    } catch (e) { return false; }
+  }
   function loadSuspendedWorkout() {
     try {
       const raw = getSuspendRaw();
@@ -17489,7 +17499,9 @@
       if (!ex.exStarted) {
         const prevDone = isPrevExerciseFinished(idx);
         const isSkipped = ex.judge === 'skip';
-        return `<button class="nav-btn-step go" onclick="coreStepGo(${idx})" ${(!prevDone || isSkipped) ? 'disabled' : ''}>開始</button>`;
+        // 完了済みのまま時間をリセットした種目は開始させない（「戻る」で完了を取り消してから開始する）
+        const isDoneAfterReset = ex.judge === 'ok';
+        return `<button class="nav-btn-step go" onclick="coreStepGo(${idx})" ${(!prevDone || isSkipped || isDoneAfterReset) ? 'disabled' : ''}>開始</button>`;
       }
       const allRecorded = ex.setRecords.length >= totalSets;
       const isCompleted = ex.judge === 'ok';
@@ -17960,8 +17972,8 @@
     }
     // 初回タップは「開始」：種目開始フラグを立てる
     if (!ex.exStarted) {
-      // スキップ済の種目は開始させない
-      if (ex.judge === 'skip') return;
+      // スキップ済の種目・完了済みのまま時間をリセットした種目は開始させない
+      if (ex.judge === 'skip' || ex.judge === 'ok') return;
       // 直前種目が完了/スキップ済でない場合は開始させない
       if (typeof isPrevExerciseFinished === 'function' && !isPrevExerciseFinished(idx)) {
         if (typeof toast === 'function') toast('前の種目を完了してください');
@@ -19759,6 +19771,12 @@
         .some(e => e && e.name === newName);
       if (taken) { toast('同名の種目が既にあります'); return; }
     } catch (e) { /* noop */ }
+    // 一時保管中のワークアウトに「今回だけ」で足した同名の種目がある時も変更しない
+    // （名前の変更は一時保管中のワークアウトにも反映され、再開した時に同じ名前のカードが二つになる）
+    if (suspendedHasSessionOnlyName(workoutSession && workoutSession.menuId, newName)) {
+      toast('一時保管中のワークアウトに同名の種目があります');
+      return;
+    }
     if (!hasRoomForRename(workoutSession && workoutSession.menuId, oldName, newName)) {
       toast('⚠︎ 保存に失敗しました（容量不足の可能性）。名前は変えていません');
       return;
@@ -19893,7 +19911,9 @@
         if (hChanged) saveHistory(hist);
         // 代替から外した種目の名前を変えた時は、新しい名前も「外した」扱いにする
         // （記録の中の名前だけが変わると、外した代替が新しい名前で代替の一覧に戻ってしまう）
-        try { if (isSwapRemoved(menuId, oldName)) markSwapRemoved(menuId, newName); } catch (e) { /* noop */ }
+        try {
+          if (isSwapRemoved(menuId, oldName) && !getSwapCandidatesByMenu(menuId).some(c => c && c.name === newName)) markSwapRemoved(menuId, newName);
+        } catch (e) { /* noop */ }
       }
     } catch {}
 
@@ -21572,7 +21592,9 @@
     } catch (e) { /* noop */ }
     // 代替から外した種目の名前を変えた時は、新しい名前も「外した」扱いにする
     // （「元に戻す」は、この目印も含めて編集前の状態へ戻す）
-    try { if (isSwapRemoved(menuId, oldName)) markSwapRemoved(menuId, newName); } catch (e) { /* noop */ }
+    try {
+      if (isSwapRemoved(menuId, oldName) && !getSwapCandidatesByMenu(menuId).some(c => c && c.name === newName)) markSwapRemoved(menuId, newName);
+    } catch (e) { /* noop */ }
     try { op.image = carryExerciseImageOnRename(oldName, newName); } catch (e) { /* noop */ }
     return op;
   }
@@ -23449,17 +23471,9 @@
           }
           // 名前の変更は一時保管中のワークアウトにも反映する。そこに「今回だけ」で足した同名の種目があると、
           // 再開した時に同じ名前のカードが二つになり、記録が一つの名前にまとまってしまう
-          if (isEditing && curName && !isAdminMode) {
-            let dupSusp = false;
-            try {
-              const snap = loadSuspendedWorkout();
-              dupSusp = !!(snap && snap.workoutSession && snap.workoutSession.menuId === menuId
-                && (snap.workoutSession.exercises || []).some(s => s && s.sessionOnly && s.name === exerciseData.name));
-            } catch (e) { /* noop */ }
-            if (dupSusp) {
-              toast('一時保管中のワークアウトに同名の種目があります');
-              return;
-            }
+          if (isEditing && curName && suspendedHasSessionOnlyName(menuId, exerciseData.name)) {
+            toast('一時保管中のワークアウトに同名の種目があります');
+            return;
           }
           if (isEditing && curName && !hasRoomForRename(menuId, curName, exerciseData.name)) {
             toast(SAVE_FAIL_MSG);
@@ -23669,6 +23683,10 @@
       // メインや保管に同じ名前の種目がある時は変更しない（変更しても次に開いた時に消える）
       if (exerciseData.name !== originalName && (getMenuExercises(menuId) || []).some(e => e && e.name === exerciseData.name)) {
         toast('同名の種目が既にあります');
+        return;
+      }
+      if (exerciseData.name !== originalName && suspendedHasSessionOnlyName(menuId, exerciseData.name)) {
+        toast('一時保管中のワークアウトに同名の種目があります');
         return;
       }
       if (exerciseData.name !== originalName && !hasRoomForRename(menuId, originalName, exerciseData.name)) {
