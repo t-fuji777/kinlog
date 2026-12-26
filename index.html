@@ -1094,12 +1094,17 @@
   .orphan-row-count {
     font-family: var(--font-mono);
     font-size: 12px; font-weight: 800; color: var(--text);
-    white-space: nowrap;
+    /* 長いメニュー名は折り返す（1行のままだと、右の日付が画面の外へ押し出され、画面が横に動く） */
+    white-space: normal;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.4;
   }
   .orphan-row-period {
     font-family: var(--font-mono);
     font-size: 10px; color: var(--text-3);
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .orphan-row-ex {
     font-size: 11px; color: var(--text-2);
@@ -1202,6 +1207,9 @@
   }
   .priority-row .preview-menu {
     flex: 1;
+    /* 区切りの無い長い名前（英字20文字など）でも、行の幅に収めて折り返す */
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   /* 手動モードの曜日ピッカー行 */
@@ -1220,6 +1228,9 @@
   }
   .manual-picker-row .preview-menu {
     flex: 1;
+    /* 区切りの無い長い名前でも、右の矢印が画面の外へ押し出されないように折り返す */
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
   .manual-picker-arrow {
     color: var(--text-3);
@@ -9287,7 +9298,10 @@
         timerWasRunning: !!elapsedStartMs,
         // 履歴編集モードのコンテキスト。これが無いと編集中に落ちて復元→完了で
         // 同一日付の重複エントリが履歴に作られてしまう
-        editingHistoryDate: (typeof editingHistoryDate !== 'undefined') ? editingHistoryDate : null
+        editingHistoryDate: (typeof editingHistoryDate !== 'undefined') ? editingHistoryDate : null,
+        // 編集を開いた時点で未完了だった種目（復元した後も、未完了のまま保存できるように）
+        editUnjudgedNames: (typeof editingHistoryDate !== 'undefined' && editingHistoryDate
+          && typeof editUnjudgedNames !== 'undefined') ? editUnjudgedNames : null
       };
       localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
     } catch (_) { /* noop */ }
@@ -9329,6 +9343,7 @@
       workoutSession = draft.workoutSession;
       // 履歴編集モードも復元（無いと完了時に同一日付の重複エントリが作られる）
       editingHistoryDate = (draft.editingHistoryDate != null) ? draft.editingHistoryDate : null;
+      editUnjudgedNames = (editingHistoryDate && Array.isArray(draft.editUnjudgedNames)) ? draft.editUnjudgedNames : null;
       // currentWorkout は復元しない（workoutSession.menuId 経由でほとんどの参照は動作する）
       currentWorkout = null;
       // 上タイマーの累積時間も復元（強制終了対策）
@@ -13203,6 +13218,9 @@
       }
       window._lastNavTapTime = now;
       const sy = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+      // カレンダーのタブは、ページではなくタブの中が動くので、こちらも上へ戻す
+      const calTabEl = document.getElementById('tab-calendar');
+      if (calTabEl && calTabEl.scrollTop > 0) calTabEl.scrollTop = 0;
       if (sy > 0) {
         _navAnimateScrollToTop(350);
         // 履歴画面のカレンダータブで内部スクロールがある場合にも対応
@@ -13319,6 +13337,8 @@
       try { resetCalendarIfDateChanged(); } catch (e) { /* noop */ }
       renderHistory();
       renderCalendar();
+      // タブの中を下へ動かしたまま他の画面へ移っていた時は、上へ戻す
+      if (calContent) calContent.scrollTop = 0;
     }
     if (name === 'home') {
       // ホームに来るたびに選択中の曜日と週オフセットをリセット（仕様：今日のメニューを表示）
@@ -26225,6 +26245,9 @@
         const over = ex.setRecords.length - (ex.currentSets + (mtOnE ? mtE.sets : 0));
         if (over > 0) ex.currentSets = evenUp(ex.currentSets + over);
       }
+      // 左右種目は右・左で1セット。奇数のまま残っている古い記録は偶数にそろえる
+      // （奇数のままだと、片側だけの枠が残り、セット数の＋−も奇数で動く）
+      if (!(ex.cardio || ex.hiit || ex.core || ex.other) && ex.bilateral && ex.currentSets % 2) ex.currentSets += 1;
       // 左右種目：次に記録する側を持たない記録（過去の記録の追加で作ったもの）は、記録から決める
       // （決めないと、片側だけ残っている記録の続きが同じ側で保存される）
       if (ex.bilateral && !ex.currentSide) {
@@ -27089,6 +27112,7 @@
       document.body.classList.add('calendar-no-scroll');
       document.documentElement.classList.add('calendar-no-scroll');
       renderCalendar();
+      document.getElementById(id).scrollTop = 0;
     } else {
       document.body.classList.remove('calendar-no-scroll');
       document.documentElement.classList.remove('calendar-no-scroll');
