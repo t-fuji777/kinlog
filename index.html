@@ -7994,6 +7994,25 @@
     .machine-params-top { grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 4px; padding: 6px 4px; }
     .machine-params-top .machine-param-value { min-width: 46px; font-size: 20px; padding: 4px; }
     .machine-unit-outside { font-size: 10px; }
+    /* 単発（セット枠と同じ行のカウントダウン）：ボタンと余白を細くして、数字の幅を確保する */
+    body.oneoff-workout #exerciseList .hiit-main-row:not(.hiit-main-row-nocounter) .hiit-time-step { min-width: 24px; padding: 0 2px; }
+    body.oneoff-workout #exerciseList .hiit-main-row:not(.hiit-main-row-nocounter) .hiit-reset-in { width: 26px; height: 26px; margin-left: 1px; font-size: 16px; }
+    body.oneoff-workout #exerciseList .hiit-main-row > .hiit-prep-cool-item { padding-left: 4px; padding-right: 4px; }
+    /* 単発HIIT：「セット」の文字が折れないよう、枠の余白と数字の間隔を詰める */
+    .seq-set-box { padding-left: 6px; padding-right: 6px; }
+    .seq-set-top { gap: 4px; }
+    .seq-set-label { white-space: nowrap; letter-spacing: 0; }
+    .seq-set-num { gap: 3px; }
+    .seq-set-total { padding-left: 5px; padding-right: 5px; }
+    /* 短い文字（見出し・ボタン・数値）が2行に折れないようにする */
+    .today-meta-label { letter-spacing: 0; white-space: nowrap; }
+    .cal-year-btn { white-space: nowrap; padding-left: 6px; padding-right: 6px; letter-spacing: 1px; }
+    .storage-meter-info { flex-wrap: wrap; }
+    .storage-meter-used, .storage-meter-total, .storage-meter-pct { white-space: nowrap; }
+    .hiit-round-num-hint { white-space: nowrap; letter-spacing: 0; }
+    .picker-actions .btn { white-space: nowrap; padding-left: 8px; padding-right: 8px; }
+    .modal-btn { padding-left: 4px; padding-right: 4px; letter-spacing: 0; }
+    .last-empty { font-size: 10px; padding-left: 0; padding-right: 0; }
   }
 
   </style>
@@ -9370,11 +9389,16 @@
     // 履歴の編集中だった下書きと、記録に残さない単発は対象外
     if (draft.editingHistoryDate == null && !draft.workoutSession.oneOff && isSuspendStale(draft)) {
       const label = suspendDateLabel(draft, true);
-      if (confirm(label + 'のワークアウトが途中のまま残っています。\n\nOK：' + label + 'の記録として保存する\nキャンセル：保存しない')) {
-        saveSuspendedAsHistory(draft, true);
-        return false;
+      // 保存も破棄も選ばれなかった時は、もう一度たずねる（残したままホームへ進むと、
+      // 次にワークアウトを始めた時に黙って消えるため）。確認画面が出せない環境で
+      // 止まらないよう、回数には上限を付ける
+      for (let round = 0; round < 5; round++) {
+        if (confirm(label + 'のワークアウトが途中のまま残っています。\n\nOK：' + label + 'の記録として保存する\nキャンセル：保存しない')) {
+          saveSuspendedAsHistory(draft, true);
+          return false;
+        }
+        if (confirm('途中だった記録を破棄します。よろしいですか？')) { clearWorkoutDraft(); return false; }
       }
-      if (confirm('途中だった記録を破棄します。よろしいですか？')) clearWorkoutDraft();
       return false;
     }
     const ok = confirm('前回のワークアウトセッションが残っています。\n復元しますか？\n\n（いいえを選ぶと記録は破棄されます）');
@@ -13249,6 +13273,8 @@
     } else if (seqBox) {
       seqBox.remove();
     }
+    // 単発の表示に切り替わった後の幅で、カウントダウンの数字を枠に合わせる
+    try { fitOneOffCountdownDigits(); } catch (e) { /* noop */ }
   }
 
   function showScreen(name) {
@@ -15487,11 +15513,15 @@
       let displayNum;
       {
         const allExs = workoutSession.exercises;
-        // 元種目（swappedFromの名前）を自分より前から探す
+        // 元種目（swappedFromの名前）を自分より前から探す。
+        // 並べ替えで代替が元の種目より上に来ている時のため、無ければ後ろも探す
         const origPosOf = (i) => {
           const sf = allExs[i] && allExs[i].swappedFrom;
           if (!sf) return -1;
           for (let j = i - 1; j >= 0; j--) {
+            if (allExs[j] && allExs[j].name === sf) return j;
+          }
+          for (let j = i + 1; j < allExs.length; j++) {
             if (allExs[j] && allExs[j].name === sf) return j;
           }
           return -1;
@@ -15906,7 +15936,33 @@
     if (typeof saveWorkoutDraft === 'function') saveWorkoutDraft();
     // セッション完了ボタンの有効/無効を更新
     if (typeof updateFinishWorkoutBtnState === 'function') updateFinishWorkoutBtnState();
+    fitOneOffCountdownDigits();
   }
+  // 単発の画面：カウントダウンの数字とボタンが枠に収まらない時（幅の狭い画面や、セット数が2桁の時）は、
+  // 収まる大きさまで数字を小さくする。収まっている時は何も変えない
+  function fitOneOffCountdownDigits() {
+    try {
+      if (!workoutSession || !workoutSession.oneOff) return;
+      const outer = (el) => {
+        const s = getComputedStyle(el);
+        return el.getBoundingClientRect().width + (parseFloat(s.marginLeft) || 0) + (parseFloat(s.marginRight) || 0);
+      };
+      document.querySelectorAll('#exerciseList .hiit-time-with-steps').forEach(box => {
+        const val = box.querySelector('.hiit-simple-time-value');
+        if (!val || !box.clientWidth) return;
+        val.style.fontSize = '';
+        const cs = getComputedStyle(box);
+        const inner = box.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+        const need = () => Array.from(box.children).reduce((sum, c) => sum + outer(c), 0);
+        let size = Math.floor(parseFloat(getComputedStyle(val).fontSize) || 0);
+        while (size > 18 && need() > inner + 0.5) {
+          size -= 1;
+          val.style.fontSize = size + 'px';
+        }
+      });
+    } catch (e) { /* noop */ }
+  }
+  window.addEventListener('resize', fitOneOffCountdownDigits);
 
   // セッション完了ボタン状態更新：未完了種目があれば disable + ヒント表示
   function updateFinishWorkoutBtnState() {
@@ -20413,9 +20469,12 @@
       return;
     }
     if (origIdx === -1) {
-      workoutSession.exercises.splice(exIdx, 1, buildSessionExerciseFromDef(origDef));
+      const rebuilt = buildSessionExerciseFromDef(origDef);
+      workoutSession.exercises.splice(exIdx, 1, rebuilt);
       remapExerciseTimers(i => (i === exIdx ? null : i));
       workoutSession.exercises.forEach(e => { if (e && e.swappedFrom === ex.name) e.swappedFrom = origName; });
+      // この種目の代替がまだ残っている間は、通常の「元に戻す」と同じく中止のままにする
+      if (workoutSession.exercises.some(e => e && e.swappedFrom === origName)) rebuilt.judge = 'skip';
       rebaseRunningExercises();
       closeSwapModal();
       renderExerciseList();
@@ -25761,6 +25820,7 @@
     customBtn.onclick = () => {
       const name = prompt('代替種目名を入力してください', '');
       if (name && name.trim()) {
+        if ([...name.trim()].length > 20) { toast('種目名は20文字までです'); return; }
         // セット数は渡さない（今の行をそのまま使う。左右の種目で渡すと、数え方の違いで半分になり入力済みの行が消える）
         if (applyPastEntrySwap(idx, {
           name: name.trim(),
@@ -25783,11 +25843,10 @@
     if (!pastEntryContext) return;
     const ex = pastEntryContext.exercises[idx];
     if (!ex) return;
-    // 名前の決まりは通常のワークアウトの代替と同じ（20文字まで・同じ名前の種目は入れない）。
+    // 名前の決まりは通常のワークアウトの代替と同じ（同じ名前の種目は入れない。20文字までの制限は手で入れた時だけ）。
     // 同じ名前が2つ並ぶと「前回」の記録を取り合い、記録の編集でも同じ名前のカードが2枚になる
     const candName = String((candidate && candidate.name) || '').trim();
     if (!candName) return false;
-    if ([...candName].length > 20) { toast('種目名は20文字までです'); return false; }
     // 元の種目と同じ名前を入れた時は、代替にせず元の種目へ戻す
     // （そのまま通すと、元の種目が自分自身の代替として記録される）
     if (candName === ex.originalName) {
