@@ -14064,8 +14064,21 @@
       closeImportModal();
       return;
     }
-    // 読み込む前のメニューを指している一時保管・下書きは持ち越さない
-    try { localStorage.removeItem(SUSPEND_KEY); } catch (e) {}
+    // 一時保管中のワークアウト：読み込んだデータに同じメニューがあれば残す。
+    // 無ければ再開できないので持ち越さない（下書きも同じ理由で持ち越さない）
+    try {
+      let keepSuspend = false;
+      const sRaw = localStorage.getItem(SUSPEND_KEY);
+      if (sRaw) {
+        const sSnap = JSON.parse(sRaw);
+        const sMenuId = sSnap && sSnap.workoutSession && sSnap.workoutSession.menuId;
+        const impMenus = (typeof imported.wo_user_menus === 'string') ? JSON.parse(imported.wo_user_menus) : null;
+        keepSuspend = !!(sMenuId && ((impMenus && impMenus[sMenuId]) || DEFAULT_MENUS[sMenuId]));
+      }
+      if (!keepSuspend) localStorage.removeItem(SUSPEND_KEY);
+    } catch (e) {
+      try { localStorage.removeItem(SUSPEND_KEY); } catch (e2) {}
+    }
     try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
     workoutSession = {};
     pendingImportData = null;
@@ -16094,10 +16107,28 @@
     if (ex.judge === 'skip') return;
     const hadJudge = ex.judge;
     autoJudgeExercise(ex);
+    // 完了の状態が変わると「今、時間を数える種目」が入れ替わる。途中の種目はどれも、
+    // 止まった所から数え直す（開始時点から数え直すと、他の種目を行っていた時間まで含まれてしまう）
+    const rebaseRunning = () => {
+      if (editingHistoryDate || !workoutSession || !Array.isArray(workoutSession.exercises)) return;
+      workoutSession.exercises.forEach(e => { if (e && e.exStarted && !e.duration) e._elapsedAtStart = null; });
+    };
     if (ex.judge) {
-      if (!ex.duration) ex.duration = ex.elapsedSeconds || 0;
+      if (!ex.duration) {
+        // 完了が外れる前の時間を控えてあれば、それを下回らないように戻す
+        const held = (typeof ex._heldDuration === 'number') ? ex._heldDuration : 0;
+        ex.duration = Math.max(ex.elapsedSeconds || 0, held);
+        rebaseRunning();
+      }
+      delete ex._heldDuration;
     } else if (hadJudge) {
-      ex.duration = null;
+      if (!editingHistoryDate) {
+        // ワークアウト中：続きを記録できるよう完了を解除する（それまでの時間は控えておく）
+        if (typeof ex.duration === 'number' && ex.duration > 0) ex._heldDuration = ex.duration;
+        ex.duration = null;
+        rebaseRunning();
+      }
+      // 過去の記録の編集中は時間を動かさないので、記録済みの時間はそのまま残す
     }
     const recLen = Array.isArray(ex.setRecords) ? ex.setRecords.length : 0;
     if (recLen < getTotalSetsCount(ex)) {
@@ -19123,16 +19154,29 @@
     } catch {}
 
     // 4. 画像データのキーも引き継ぐ
-    try {
-      const images = loadExerciseImages();
-      if (images[oldName] && !images[newName]) {
-        images[newName] = images[oldName];
-        delete images[oldName];
-        saveExerciseImages(images);
-      }
-    } catch {}
+    try { carryExerciseImageOnRename(oldName, newName); } catch {}
 
     renderExerciseList();
+  }
+
+  // 種目名を変えた時の画像の引き継ぎ（メニュー側の名前を変えた後に呼ぶ）。
+  // 画像は種目名ごとに1つ持つので、他のメニューや代替に同じ旧名の種目が残っている時は、
+  // 移さずに写す（残っている側の画像が消えないように）。戻り値：'moved'／'copied'／false
+  function carryExerciseImageOnRename(oldName, newName) {
+    const images = loadExerciseImages();
+    if (!images[oldName] || images[newName]) return false;
+    let stillUsed = false;
+    try {
+      stillUsed = getAllMenuIds().some(id => (getMenuExercises(id) || []).some(e => e && e.name === oldName));
+      if (!stillUsed) {
+        const pool = loadSwapPool();
+        stillUsed = Object.keys(pool).some(k => Array.isArray(pool[k]) && pool[k].some(c => c && c.name === oldName));
+      }
+    } catch (e) { stillUsed = true; }
+    images[newName] = images[oldName];
+    if (!stillUsed) delete images[oldName];
+    if (!saveExerciseImages(images)) return false;
+    return stillUsed ? 'copied' : 'moved';
   }
 
   // 画像ビューアから名前変更を開始
@@ -20587,10 +20631,7 @@
   function openMenuEditor(menuId) {
     // 存在しないメニューでは開かない（テストモードでは追加が保存されないため、
     // 開くと直前に見ていた別のメニューの内容がそのまま表示されていた）
-    const editorTarget = (isAdminMode && menuId && String(menuId).indexOf('admin') === 0)
-      ? getMenu(menuId)
-      : (DEFAULT_MENUS[menuId] || loadUserMenus()[menuId]);
-    if (!editorTarget) return;
+    if (!menuId || !getMenu(menuId)) return;
     // 履歴から代替プールを同期（最新の代替種目も反映される）
     syncSwapPoolFromHistory();
     currentEditorMenuId = menuId;
@@ -20645,14 +20686,7 @@
       });
       if (touched.length) { saveHistory(hist); op.hist = touched; }
     } catch (e) { /* noop */ }
-    try {
-      const images = loadExerciseImages();
-      if (images[oldName] && !images[newName]) {
-        images[newName] = images[oldName];
-        delete images[oldName];
-        if (saveExerciseImages(images)) op.image = true;
-      }
-    } catch (e) { /* noop */ }
+    try { op.image = carryExerciseImageOnRename(oldName, newName); } catch (e) { /* noop */ }
     return op;
   }
   // 上の引き継ぎを取り消す（名前を変えた記録だけを、控えを見て元の名前へ戻す）
@@ -20689,7 +20723,13 @@
     try {
       if (op.image) {
         const images = loadExerciseImages();
-        if (images[newName] && !images[oldName]) {
+        if (op.image === 'copied') {
+          // 写しただけの時は、写した分だけを取り除く
+          if (images[newName] && images[oldName]) {
+            delete images[newName];
+            saveExerciseImages(images);
+          }
+        } else if (images[newName] && !images[oldName]) {
           images[oldName] = images[newName];
           delete images[newName];
           saveExerciseImages(images);
@@ -25196,6 +25236,10 @@
     // （合わせないと、左右の代替種目が単体の種目として記録され、登録のセット数もずれる）
     if (typeof candidate.bilateral === 'boolean') {
       setPastEntryRowPaired(ex, candidate.bilateral, candidate.startSide || 'R');
+    } else if (ex._originalDef) {
+      // 左右の設定を持たない古い登録は、元の種目の形式に合わせる
+      // （直前に左右の代替を選んでいた時に、その形式が残らないように）
+      setPastEntryRowPaired(ex, !!ex._originalDef.bilateral, ex._originalDef.startSide || 'R');
     }
     if (candidate.weight !== undefined) ex.targetWeight = candidate.weight;
     if (candidate.reps !== undefined) ex.targetReps = candidate.reps;
@@ -25731,6 +25775,16 @@
       const doneMenu = getMenu(workoutSession.menuId);
       if (doneMenu) workoutSession.menuName = doneMenu.fullName || doneMenu.name;
     } catch (_) { /* noop */ }
+
+    // セットを増やして完了が外れたまま終える種目：それまでに確定していた時間は記録に残す。
+    // 画面の中だけで使う控えそのものは記録に残さない
+    workoutSession.exercises.forEach(e => {
+      if (!e) return;
+      if (!e.duration && typeof e._heldDuration === 'number') {
+        e.duration = Math.max(e.elapsedSeconds || 0, e._heldDuration);
+      }
+      delete e._heldDuration;
+    });
 
     const wasEditing = !!editingHistoryDate;
     if (editingHistoryDate) {
