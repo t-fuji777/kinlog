@@ -573,7 +573,8 @@
   }
   /* セットアップ画面タイトル：1行で収める */
   .display-title.setup-title-1line {
-    font-size: 22px;
+    /* 幅375の画面では22pxだと最後の2文字が「…」で切れるので、幅に合わせて小さくする */
+    font-size: min(22px, 5.4vw);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1303,9 +1304,10 @@
   /* Today card — the star of the show */
   .today-card {
     margin-top: 10px;
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent) 0%, color-mix(in srgb, var(--accent) 5%, transparent) 50%, transparent 100%),
-      var(--bg-1);
+    /* 色を混ぜる指定（color-mix）が使えない古い iPhone でも下地の色は必ず付くように、色と模様を分けて書く */
+    background-color: var(--bg-1);
+    background-image:
+      linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent) 0%, color-mix(in srgb, var(--accent) 5%, transparent) 50%, transparent 100%);
     border: 1px solid var(--accent);
     border-radius: var(--radius-lg);
     padding: 32px 20px 20px;
@@ -1643,7 +1645,9 @@
   }
   .menu-btn.recommended {
     border-color: var(--accent);
-    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%), var(--bg-1);
+    /* 色を混ぜる指定（color-mix）が使えない古い iPhone でも下地の色は必ず付くように、色と模様を分けて書く */
+    background-color: var(--bg-1);
+    background-image: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%);
   }
   .menu-btn.recommended::after {
     content: "予定";
@@ -1793,9 +1797,10 @@
   }
   .week-day.today {
     border-color: var(--accent);
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent),
-      var(--bg-1);
+    /* 色を混ぜる指定（color-mix）が使えない古い iPhone でも下地の色は必ず付くように、色と模様を分けて書く */
+    background-color: var(--bg-1);
+    background-image:
+      linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent);
     /* 「●今日」ラベルと同じく、外側にグロー効果＋パルスアニメーション */
     box-shadow:
       0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent),
@@ -1817,9 +1822,10 @@
   /* 通常モードでホーム画面の週間スケジュールから選択された曜日（今日以外） */
   .week-day.selected {
     border-color: var(--accent);
-    background:
-      linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent),
-      var(--bg-1);
+    /* 色を混ぜる指定（color-mix）が使えない古い iPhone でも下地の色は必ず付くように、色と模様を分けて書く */
+    background-color: var(--bg-1);
+    background-image:
+      linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), transparent);
     box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
   }
   .week-day.done {
@@ -9939,9 +9945,13 @@
       } catch (e) {}
       // 表示済みフラグを立てる（同じ週で再度welcome→設定画面が出ないように）
       markTutorialShown();
+      // 設定画面を出している間はアプリ本体を隠す（完了・あとで設定する で戻す）。
+      // 隠さないと本体が下に並び、上部の「履歴・ホーム・設定」が設定画面に重なって押せてしまう
+      document.getElementById('mainApp').style.display = 'none';
       document.getElementById('setup-screen').style.display = 'flex';
       setupDaysGridHandler();
       showStep(1);
+      window.scrollTo(0, 0);
     } else {
       // 起点日でない or その週は既に表示済み → ホームへ
       document.getElementById('setup-screen').style.display = 'none';
@@ -10091,7 +10101,7 @@
     stopNotifyLoop();
     // 1回だけ再生（プレビュー）
     const ctx = getAudioCtx();
-    if (ctx && ctx.state === 'suspended') ctx.resume();
+    resumeAudioCtx(ctx);
     playSoundOnce(type);
     // ボタンの選択状態を更新
     renderSoundTypePicker();
@@ -10180,7 +10190,12 @@
   function updateSetupPriorityDesc() {
     const el = document.getElementById('setupPriorityDesc');
     if (!el) return;
-    el.textContent = '設定済みのメニューを自動で割り当てます。';
+    // 手動モードでは自動で割り当てない（追加した曜日は、設定画面で選ぶまでメニューが入らない）
+    let manual = false;
+    try { const p = getProfile(); manual = !!(p && p.scheduleMode === 'manual'); } catch (e) { /* noop */ }
+    el.textContent = manual
+      ? '手動モードです。曜日ごとのメニューは設定画面で選びます。'
+      : '設定済みのメニューを自動で割り当てます。';
   }
 
   // 曜日チップクリックハンドラ（初期化時に設定）
@@ -12436,8 +12451,9 @@
     let targetIdx = dragCurrentIdx;
     for (let i = 0; i < dragRowEls.length; i++) {
       const rect = dragRowEls[i].getBoundingClientRect();
-      const center = rect.top + rect.height / 2;
-      if (y < center) { targetIdx = i; break; }
+      // 指のある行を移動先にする（行の中央で比べると、行の下半分にいる間は一つ下の行が移動先になり、
+      // 長押しした行の下半分で少し動かしただけで、次の行と入れ替わっていた）
+      if (y < rect.bottom) { targetIdx = i; break; }
       targetIdx = i;
     }
 
@@ -15047,6 +15063,19 @@
   }
 
   function startWorkout(menuId) {
+    // ホームを開いたまま日付が変わっていたら、今日の内容に作り直して知らせる
+    // （前日の表示のまま開始すると、前日のメニューが今日の記録として残る）
+    try {
+      if (window._homeRenderedYmd && window._homeRenderedYmd !== homeTodayYmd()
+          && document.querySelector('#screen-home.active')) {
+        homeSelectedDow = null;
+        homeWeekOffset = 0;
+        renderRecommend();
+        renderWeekStrip();
+        toast('日付が変わったため、今日の内容に更新しました');
+        return;
+      }
+    } catch (e) { /* noop */ }
     // 直前の履歴編集が中断されたまま残っていたら破棄（残すと完了時に既存履歴を上書きしてしまう）
     editingHistoryDate = null;
     // 前セッションの種目内タイマー・アラート音の残留を破棄
@@ -15798,15 +15827,17 @@
             const hiitTotalRounds2 = (ex.hiit && ex.protocol) ? (ex.protocol.rounds || 8) : 0;
             const allHiitRecorded2 = ex.hiit && setRecCountForBtn2 >= hiitTotalRounds2 && hiitTotalRounds2 > 0;
             const disableCompleteBtn2 = !ex.exStarted || (ex.hiit && !ex.judge && !hiitFinalReached2 && !allHiitRecorded2);
-            const finalCompleteDisabled = ex.judge === 'ok' ? true : (ex.exStarted ? disableCompleteBtn2 : false);
+            // 完了済み：全セットを終えた種目（目標達成 ok・目標未達 keep のどちらも）
+            const exDone2 = ex.judge === 'ok' || ex.judge === 'keep';
+            const finalCompleteDisabled = exDone2 ? true : (ex.exStarted ? disableCompleteBtn2 : false);
             // スキップ：完了ボタンが無効 or タイマー稼働中 or 完了済 or 代替種目 or 記録のある開始済種目
             // （開始を押した後でも、まだ1セットも記録していなければスキップできる）
             // 体幹はカウントダウンが0に達した時点で1セット終えているので、記録前（アラート中・次セット待ち）でも押せない
             const coreSetReached2 = !!(coreTimers[idx] && (coreTimers[idx].completed || coreTimers[idx].waiting));
-            const skipDisabled = finalCompleteDisabled || anyTimerRunning || ex.judge === 'ok' || ex.swappedFrom || (ex.exStarted && (setRecCountForBtn2 > 0 || coreSetReached2));
+            const skipDisabled = finalCompleteDisabled || anyTimerRunning || exDone2 || ex.swappedFrom || (ex.exStarted && (setRecCountForBtn2 > 0 || coreSetReached2));
             // 代替：完了ボタンが無効 or タイマー稼働中 or 完了済 のみ無効化（種目開始済 ex.exStarted は除外）
             // ※マスター指示：入れ替えボタンだけは一度タイマー発動した後も有効にしたい
-            const swapDisabled = finalCompleteDisabled || anyTimerRunning || ex.judge === 'ok';
+            const swapDisabled = finalCompleteDisabled || anyTimerRunning || exDone2;
             return `
               <button class="ex-skip-btn ${ex.judge === 'skip' ? 'active' : ''}" onclick="toggleSkip(${idx})" ${skipDisabled ? 'disabled' : ''} title="${ex.swappedFrom ? '代替種目はスキップできません' : (ex.judge === 'skip' ? 'スキップ解除' : 'この種目をスキップ')}">${ex.judge === 'skip' ? '◯' : '⊘'}</button>
               <button class="ex-swap-btn" onclick="openSwapModal(${idx})" ${swapDisabled ? 'disabled' : ''} title="代替種目">⇄</button>
@@ -16971,7 +17002,7 @@
     const steps = oneOffSeqBuild(ex);
     if (!steps.length) { toast('時間が 00:00 の行だけです。表の時間をタップして入れてください'); return; }
     // 音はこのタップをきっかけに鳴らせるようにしておく
-    try { const ctx = getAudioCtx(); if (ctx && ctx.state === 'suspended') ctx.resume(); } catch (e) { /* noop */ }
+    try { const ctx = getAudioCtx(); resumeAudioCtx(ctx); } catch (e) { /* noop */ }
     try { stopInterval(); } catch (e) { /* noop */ }
     try { startExerciseTimer(0); } catch (e) { /* noop */ }
     if (!ex.exStarted) ex.exStarted = true;
@@ -16999,7 +17030,7 @@
   function oneOffSeqResume() {
     const q = oneOffSeq;
     if (!q || q.running || q.done) return;
-    try { const ctx = getAudioCtx(); if (ctx && ctx.state === 'suspended') ctx.resume(); } catch (e) { /* noop */ }
+    try { const ctx = getAudioCtx(); resumeAudioCtx(ctx); } catch (e) { /* noop */ }
     q.startMs = Date.now();
     q.running = true;
     oneOffSeqStopTick();
@@ -17481,7 +17512,7 @@
       ${countdownTimerHtml}
       <div class="nav-row ${ex.bilateral ? 'nav-row-core-bi' : 'nav-row-core'}">
         <div class="nav-time-wrap">
-          <div class="nav-time-display ${getNavTimeStateClass(ex)}" id="coreElapsedTime-${idx}" onclick="if (editingHistoryDate) openTimeEdit('ex', ${idx})">${formatDuration(ex.duration || ex.elapsedSeconds || 0)}</div>
+          <div class="nav-time-display ${getNavTimeStateClass(ex)}" id="coreElapsedTime-${idx}" onclick="askTimeReset(${idx})">${formatDuration(ex.duration || ex.elapsedSeconds || 0)}</div>
         </div>
         ${ex.bilateral ? (() => {
           // 左右ボタンは「未開始 + 1セットも未記録 + タイマー未稼働」の時のみ操作可
@@ -17614,7 +17645,7 @@
       const newState = coreTimers[idx];
       if (newState) {
         const ctx2 = (typeof getAudioCtx === 'function') ? getAudioCtx() : null;
-        if (ctx2 && ctx2.state === 'suspended') ctx2.resume();
+        resumeAudioCtx(ctx2);
         newState.elapsed = 0;
         newState.running = true;
         newState.notified = false;
@@ -17641,7 +17672,7 @@
     } else {
       // 開始
       const ctx = (typeof getAudioCtx === 'function') ? getAudioCtx() : null;
-      if (ctx && ctx.state === 'suspended') ctx.resume();
+      resumeAudioCtx(ctx);
       state.running = true;
       state.notified = false;
       state.startMs = Date.now();
@@ -18129,7 +18160,7 @@
           // 新しいstateでSTART処理
           const newState = hiitRoundTimers[idx];
           const ctx = getAudioCtx();
-          if (ctx && ctx.state === 'suspended') ctx.resume();
+          resumeAudioCtx(ctx);
           newState.running = true;
           newState.notified = false;
           newState.startMs = Date.now();
@@ -18146,7 +18177,7 @@
         return;
       }
       const ctx = getAudioCtx();
-      if (ctx && ctx.state === 'suspended') ctx.resume();
+      resumeAudioCtx(ctx);
       state.running = true;
       state.notified = false;
       state.startMs = Date.now();
@@ -18203,6 +18234,16 @@
     }
     return _audioCtx;
   }
+  // 音の仕組みが動いていない時に動かし直す。
+  // iPhone では電話やロックの後に「中断」という状態で止まったままになることがあり、
+  // 「一時停止」の時だけ動かし直す書き方だと、読み込み直すまで音が鳴らなくなる
+  function resumeAudioCtx(ctx) {
+    try {
+      if (!ctx || ctx.state === 'running' || ctx.state === 'closed') return;
+      const p = ctx.resume();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch (e) { /* noop */ }
+  }
 
   // 音源の種類（カウントダウン0到達の終了感を意識）
   const SOUND_TYPES = {
@@ -18229,7 +18270,7 @@
   function playSoundOnce(type) {
     const ctx = getAudioCtx();
     if (!ctx) return 0;
-    if (ctx.state === 'suspended') ctx.resume();
+    resumeAudioCtx(ctx);
     const now = ctx.currentTime;
     let duration = 0;
 
@@ -19747,7 +19788,7 @@
       if (workoutSession && Array.isArray(workoutSession.exercises)) {
         workoutSession.exercises.forEach(e => {
           if (!e) return;
-          if (e.originalName === oldName) e.originalName = newName;
+          if (e.originalName === oldName && !(isAdminMode && !e.swappedFrom)) e.originalName = newName;
           if (e.swappedFrom === oldName) e.swappedFrom = newName;
         });
       }
@@ -19850,8 +19891,20 @@
           });
         });
         if (hChanged) saveHistory(hist);
+        // 代替から外した種目の名前を変えた時は、新しい名前も「外した」扱いにする
+        // （記録の中の名前だけが変わると、外した代替が新しい名前で代替の一覧に戻ってしまう）
+        try { if (isSwapRemoved(menuId, oldName)) markSwapRemoved(menuId, newName); } catch (e) { /* noop */ }
       }
     } catch {}
+
+    // 3.6 記録の編集中：開いた時点で未完了だった種目の控えも新しい名前にする
+    // （古い名前のままだと未完了の扱いになり、「完了」が押せなくなる）
+    try {
+      if (Array.isArray(editUnjudgedNames)) {
+        const ui = editUnjudgedNames.indexOf(oldName);
+        if (ui >= 0) editUnjudgedNames[ui] = newName;
+      }
+    } catch (e) { /* noop */ }
 
     // 4. 画像データのキーも引き継ぐ
     try { carryExerciseImageOnRename(oldName, newName); } catch {}
@@ -20289,8 +20342,8 @@
         || destSwapNames.has(ex.name);
       const sel = importSelectedNames.indexOf(ex.name) >= 0;
       let params = '';
-      if (ex.cardio) params = '有酸素';
-      else if (ex.hiit) params = 'HIIT';
+      if (ex.hiit) params = 'HIIT';
+      else if (ex.cardio) params = '有酸素';
       else if (ex.core) params = '体幹';
       else if (ex.other) params = 'その他';
       else if (ex.weight != null && ex.reps != null) params = Number(ex.weight).toFixed(1) + 'kg × ' + ex.reps + '回 × ' + swapSetsText({ sets: (ex.sets || 0), bilateral: !!ex.bilateral }, 'セット');
@@ -20578,7 +20631,7 @@
 
   function openSwapModal(exIdx) {
     const ex = workoutSession.exercises[exIdx];
-    const origName = ex.originalName || ex.name;
+    const origName = ex.swappedFrom ? (ex.originalName || ex.name) : ex.name;
     swapContext = { exIdx, originalName: origName };
     swapFormMode = false;
     renderSwapModal();
@@ -20783,9 +20836,15 @@
         origEx.judge = null;
         // 全セット記録済みの元種目は判定を戻す（戻さないと、記録を増やせないまま完了もできない）
         if (!(origEx.cardio || origEx.hiit || origEx.core || origEx.other)) autoJudgeExercise(origEx);
+        // 完了に戻った時は時間も確定する（セット数を変えて完了になった時と同じ扱い）
+        if ((origEx.judge === 'ok' || origEx.judge === 'keep') && !origEx.duration) {
+          origEx.duration = origEx.elapsedSeconds || 0;
+        }
       }
     }
     rebaseRunningExercises();
+    // 元に戻したことで全種目が終わった時は、上のタイマーも止める
+    pauseTopTimerIfAllDone();
     closeSwapModal();
     renderExerciseList();
     toast('元の種目に戻しました');
@@ -21511,6 +21570,9 @@
       });
       if (touched.length) { saveHistory(hist); op.hist = touched; }
     } catch (e) { /* noop */ }
+    // 代替から外した種目の名前を変えた時は、新しい名前も「外した」扱いにする
+    // （「元に戻す」は、この目印も含めて編集前の状態へ戻す）
+    try { if (isSwapRemoved(menuId, oldName)) markSwapRemoved(menuId, newName); } catch (e) { /* noop */ }
     try { op.image = carryExerciseImageOnRename(oldName, newName); } catch (e) { /* noop */ }
     return op;
   }
@@ -22276,7 +22338,7 @@
       if (target.bilateral) { newEx.bilateral = true; newEx.startSide = target.startSide || 'R'; }
       if (target.maxTraining) newEx.maxTraining = { ...target.maxTraining };
       if (target.url) newEx.url = target.url;
-      if (target.linkId) newEx.linkId = target.linkId;
+      if (target.linkId && !exercises.some(e => e && e.linkId === target.linkId)) newEx.linkId = target.linkId;
       // 位置も持ち越す
       if (Array.isArray(target.positionList) && target.positionList.length > 0) {
         newEx.positionList = target.positionList.map(p => ({ ...p }));
@@ -22908,7 +22970,7 @@
       coreSecEl.dataset.seconds = '';
     }
     document.getElementById('exFormCoreSetsInput').value = isCoreEdit
-      ? (isCoreBi ? Math.ceil((ex.sets ?? 0) / 2) : (ex.sets ?? ''))
+      ? (isCoreBi ? Math.ceil((ex.sets ?? ex.targetSets ?? 0) / 2) : (ex.sets ?? ex.targetSets ?? ''))
       : '';
     // セット形式：保存されたcoreSetModeを優先、なければbilateral判定でフォールバック
     // 旧仕様の'none'（1セット固定）は'single'扱いに統一（マイグレーション）
@@ -23384,6 +23446,20 @@
           if (dupMain || dupSwap) {
             toast('同名の種目が既にあります');
             return;
+          }
+          // 名前の変更は一時保管中のワークアウトにも反映する。そこに「今回だけ」で足した同名の種目があると、
+          // 再開した時に同じ名前のカードが二つになり、記録が一つの名前にまとまってしまう
+          if (isEditing && curName && !isAdminMode) {
+            let dupSusp = false;
+            try {
+              const snap = loadSuspendedWorkout();
+              dupSusp = !!(snap && snap.workoutSession && snap.workoutSession.menuId === menuId
+                && (snap.workoutSession.exercises || []).some(s => s && s.sessionOnly && s.name === exerciseData.name));
+            } catch (e) { /* noop */ }
+            if (dupSusp) {
+              toast('一時保管中のワークアウトに同名の種目があります');
+              return;
+            }
           }
           if (isEditing && curName && !hasRoomForRename(menuId, curName, exerciseData.name)) {
             toast(SAVE_FAIL_MSG);
@@ -25353,6 +25429,8 @@
       toast('⊘ この種目をスキップ');
     }
     rebaseRunningExercises();
+    // スキップで全種目が終わった時は、上のタイマーも止める（最後のセットを記録した時と同じ扱い）
+    if (ex.judge === 'skip') pauseTopTimerIfAllDone();
     renderExerciseList();
     if (navigator.vibrate) navigator.vibrate(15);
   }
@@ -26500,7 +26578,7 @@
           const min = parseInt(card?.querySelector('[data-field="minutes"]')?.value, 10);
           if (!isNaN(rpm) && !isNaN(min) && min > 0) {
             exRecord.machineProtocol = { rpm, minutes: min };
-            exRecord.duration = min * 60;
+            exRecord.duration = durationSec > 0 ? durationSec : min * 60;
             exRecord.judge = 'ok';
             exercises.push(exRecord);
             recordedCount++;
@@ -26513,7 +26591,8 @@
           const min = parseInt(card?.querySelector('[data-field="minutes"]')?.value, 10);
           if (!isNaN(incline) && !isNaN(speed) && !isNaN(min) && min > 0) {
             exRecord.machineProtocol = { incline, speed, minutes: min };
-            exRecord.duration = min * 60;
+            // 「時間」は設定値。経過時間の欄に入れた時は、実際にかかった時間としてそちらを記録する
+            exRecord.duration = durationSec > 0 ? durationSec : min * 60;
             exRecord.judge = 'ok';
             exercises.push(exRecord);
             recordedCount++;
@@ -27825,14 +27904,17 @@
   }
 
   // 画面外タップで閉じる
-  document.addEventListener('click', (e) => {
+  const closeYearDropdownOnOutside = (e) => {
     const btn = document.getElementById('calYearBtn');
     const dd = document.getElementById('calYearDropdown');
     if (!btn || !dd) return;
     if (!btn.contains(e.target) && !dd.contains(e.target)) {
       closeYearDropdown();
     }
-  });
+  };
+  document.addEventListener('click', closeYearDropdownOnOutside);
+  // iPhone では、押せる物以外へのタップが click として届かないので、触れた時点でも閉じる
+  document.addEventListener('touchstart', closeYearDropdownOnOutside, { passive: true });
 
   // ========== スワイプで月切替 ==========
   let swipeStartX = null, swipeStartY = null, swipeStartTime = 0;
@@ -28247,6 +28329,12 @@
   function toast(msg) {
     const t = document.getElementById('toast');
     t.textContent = msg;
+    // キーボードが出ている間は、その上に出す（iPhone ではキーボードの裏に隠れて読めない）
+    try {
+      const vv = window.visualViewport;
+      const kb = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : 0;
+      t.style.bottom = (kb > 80) ? (kb + 16) + 'px' : '';
+    } catch (e) { /* noop */ }
     t.classList.add('show');
     clearTimeout(t._to);
     t._to = setTimeout(() => t.classList.remove('show'), 1800);
@@ -28434,6 +28522,8 @@
       try { if (typeof saveWorkoutDraft === 'function') saveWorkoutDraft(); } catch (_) {}
     try { if (typeof saveOneOffSettings === 'function') saveOneOffSettings(); } catch (_) {}
     } else {
+      // 画面へ戻った時：音の仕組みが止まったままなら動かし直す（まだ一度も音を使っていなければ何もしない）
+      try { if (_audioCtx) resumeAudioCtx(_audioCtx); } catch (_) {}
       // 画面へ戻った時：ホームを開いたまま日付が変わっていれば、今日の表示に作り直す
       try { if (typeof refreshHomeIfDateChanged === 'function') refreshHomeIfDateChanged(); } catch (_) {}
       // 履歴を開いたまま日付が変わっていたら、カレンダーも今日に合わせる
