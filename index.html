@@ -11078,7 +11078,7 @@
             <span class="orphan-row-period">${period}</span>
           </div>
           <div class="orphan-row-ex">${shown}${rest}</div>
-          <div class="orphan-row-now unassigned">未割り当て（記録一覧には表示されません）</div>
+          <div class="orphan-row-now unassigned">未割り当て（選んだメニューの記録になります）</div>
           <button class="orphan-assign-btn" onclick="openOrphanMenuPicker('${escapeAttr(g.key)}')">メニューを選ぶ</button>
         </div>
       `;
@@ -16387,7 +16387,8 @@
     types.forEach(t => window.addEventListener(t, release, true));
   }
   // 新しく触り直した時は、長押しの指はもう離れているので受け付けを戻す
-  ['pointerdown', 'touchstart', 'mousedown'].forEach(t => document.addEventListener(t, () => {
+  // （mousedown は数えない。タッチでは指を離した直後にも mousedown が送られ、それで受け付けが戻ってしまう）
+  ['pointerdown', 'touchstart'].forEach(t => document.addEventListener(t, () => {
     if (!_pressReleaseGuardSel) return;
     if (_pressReleaseGuardTimer) { clearTimeout(_pressReleaseGuardTimer); _pressReleaseGuardTimer = null; }
     _pressReleaseGuardSel = null;
