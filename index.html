@@ -9659,6 +9659,8 @@
         renderRecommend();
         renderWeekStrip();
       } catch (e) {}
+      // 設定済み（曜日0日）の利用者：途中だった記録があれば復元を確認する
+      if (profile) setTimeout(() => { try { offerDraftRestore(); } catch (e) { /* noop */ } }, 300);
       return;
     }
 
@@ -10201,7 +10203,13 @@
             targetReps: 10,
             targetSets: s.bilateral ? 6 : 3,
             bilateral: s.bilateral,
-            machineType: m
+            machineType: m,
+            // 種類（プレート／スタック／ダンベル）と数値は、本物のメニューと同じ項目名でも持たせる
+            // （無いと、どの種目もプレート扱いになり、種目の編集画面も空欄で開く）
+            machineKind: m,
+            weight: 50,
+            reps: 10,
+            sets: s.bilateral ? 6 : 3
           };
           // startWorkout は e.startSide から開始サイドを導出するため startSide に設定する
           if (s.bilateral && s.startSide) ex.startSide = s.startSide;
@@ -10597,8 +10605,19 @@
     // 手動モード：保存済みのdow→menuIdマッピングを優先
     if (profile.scheduleMode === 'manual' && profile.manualSchedule) {
       const result = {};
+      // もう無いメニューが残っている曜日は割当なしとして扱う
+      // （そのまま返すと、ホームの今日のカードが週の並びごと空白になる）
+      let userMenusNow = null, deletedNow = null;
+      const menuExists = (id) => {
+        if (isAdminMode && String(id).indexOf('admin') === 0) return true;
+        try {
+          if (!userMenusNow) { userMenusNow = loadUserMenus() || {}; deletedNow = loadDeletedDefaults() || {}; }
+          return !!(userMenusNow[id] || (DEFAULT_MENUS[id] && !deletedNow[id]));
+        } catch (e) { return true; }
+      };
       profile.availableDays.forEach(dow => {
-        if (profile.manualSchedule[dow]) result[dow] = profile.manualSchedule[dow];
+        const mid = profile.manualSchedule[dow];
+        if (mid && menuExists(mid)) result[dow] = mid;
       });
       return result;
     }
@@ -10904,7 +10923,9 @@
       const chest = findMenu((n) => n.indexOf('胸') >= 0 && n.indexOf('肩') < 0 && n.indexOf('背') < 0);
       // 肩＋三頭: 「肩」と「三頭」を含むメニュー
       const shoulder = findMenu((n) => n.indexOf('肩') >= 0 && n.indexOf('三頭') >= 0);
-      if (!chest || !shoulder) return; // 見つからなければ何もしない（次回起動時に再試行）
+      // 見つからなければ何もしない。以後は行わない
+      // （毎回やり直すと、後から「胸」「肩・三頭」の名前でメニューを作った時に、頼んでいないメニューが勝手に作られる）
+      if (!chest || !shoulder) { localStorage.setItem('wo_mig_push_menu', 'done'); return; }
       // 種目コピー: 元にlinkIdが無ければ付与して書き戻し、同じlinkIdで記録を共有する
       const buildCopies = (srcId) => {
         const srcExs = [...getMenuExercises(srcId)];
@@ -11191,6 +11212,8 @@
         if (ex.judge === 'skip') return; // スキップ種目は集計から除外（記録一覧と同じ扱い）
         if (!ex.setRecords || ex.setRecords.length === 0) return;
         ps += ex.setRecords.length;
+        // HIITの各本は「速度」を記録しているので、総重量・総回数には入れない
+        if (ex.cardio || ex.hiit) return;
         ex.setRecords.forEach(s => {
           pw += (parseFloat(s.weight) || 0) * (parseInt(s.reps) || 0);
           pr += (parseInt(s.reps) || 0);
@@ -11211,7 +11234,28 @@
     } catch (e) { return empty; }
   }
 
+  // ホームを表示したまま日付が変わった時に、今日の表示（カード・週の並び・開始ボタン）を作り直す。
+  // （作り直さないと、前日のまま「今日」と表示され、前日のメニューを開始できてしまう／今日の分を開始できない）
+  function homeTodayYmd() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  function refreshHomeIfDateChanged() {
+    try {
+      if (!window._homeRenderedYmd || window._homeRenderedYmd === homeTodayYmd()) return;
+      const home = document.getElementById('screen-home');
+      const mainApp = document.getElementById('mainApp');
+      if (!home || !home.classList.contains('active')) return;
+      if (!mainApp || mainApp.style.display === 'none') return;
+      // 前日に選んでいた曜日・週は持ち越さない
+      homeSelectedDow = null;
+      homeWeekOffset = 0;
+      renderRecommend();
+      renderWeekStrip();
+    } catch (e) { /* noop */ }
+  }
   function renderRecommend() {
+    try { window._homeRenderedYmd = homeTodayYmd(); } catch (e) { /* noop */ }
     // 週間スケジュールで今日以外の曜日が選択されている場合は、その曜日の情報を表示
     if (homeSelectedDow !== null) {
       renderSelectedDayCard(homeSelectedDow, homeWeekOffset);
@@ -11355,9 +11399,14 @@
     if (lastSession && Array.isArray(lastSession.exercises)) {
       lastSession.exercises.forEach(ex => {
         if (ex.judge === 'skip') return; // スキップ種目は集計から除外（記録一覧と同じ扱い）
-        if (!ex.setRecords || ex.setRecords.length === 0) return;
+        // 種目数は記録一覧と同じ数え方（セットの記録を持たない有酸素なども、完了していれば数える）
+        const hasRecs = Array.isArray(ex.setRecords) && ex.setRecords.length > 0;
+        if (!ex.judge && !hasRecs) return;
         exerciseCount++;
+        if (!hasRecs) return;
         totalSets += ex.setRecords.length;
+        // HIITの各本は「速度」を記録しているので、総重量・総回数には入れない
+        if (ex.cardio || ex.hiit) return;
         ex.setRecords.forEach(s => {
           const w = parseFloat(s.weight) || 0;
           const r = parseInt(s.reps) || 0;
@@ -11635,9 +11684,14 @@
     if (displaySession && Array.isArray(displaySession.exercises)) {
       displaySession.exercises.forEach(ex => {
         if (ex.judge === 'skip') return; // スキップ種目は集計から除外（記録一覧と同じ扱い）
-        if (!ex.setRecords || ex.setRecords.length === 0) return;
+        // 種目数は記録一覧と同じ数え方（セットの記録を持たない有酸素なども、完了していれば数える）
+        const hasRecs = Array.isArray(ex.setRecords) && ex.setRecords.length > 0;
+        if (!ex.judge && !hasRecs) return;
         exerciseCount++;
+        if (!hasRecs) return;
         totalSets += ex.setRecords.length;
+        // HIITの各本は「速度」を記録しているので、総重量・総回数には入れない
+        if (ex.cardio || ex.hiit) return;
         ex.setRecords.forEach(s => {
           const w = parseFloat(s.weight) || 0;
           const r = parseInt(s.reps) || 0;
@@ -13131,6 +13185,8 @@
     // ・スクロール位置が下にある → 最上部にスクロール
     // ・既に最上部 → 何もしない（画面切替アニメーション再生を防ぐ）
     const prevScreen = document.querySelector('.screen.active');
+    // ホームを開いたまま日付が変わっていた時は、ホームのタップで今日の表示に作り直す
+    if (name === 'home') { try { refreshHomeIfDateChanged(); } catch (e) { /* noop */ } }
     if (prevScreen && prevScreen.id === 'screen-' + name) {
       // 連続2度以上のタップは無効化（スクロール中断・誤操作防止）
       const now = Date.now();
@@ -13538,6 +13594,10 @@
       // ホームで見ていた週・選んでいた曜日は持ち越さない
       homeSelectedDow = null;
       homeWeekOffset = 0;
+      // 並び替えの「キャンセル」も持ち越さない（残すと、切替後に押した時に別のモードの並び順が書き込まれる）
+      dragOrder = [];
+      dragOriginalOrder = [];
+      try { hideReorderBanner(); } catch (e) { /* noop */ }
       adminMockLastWeights = buildMockLastWeights();
       adminMockHistory = buildMockHistory(adminMockLastWeights);
       const badge = document.getElementById('adminBadge');
@@ -13574,6 +13634,10 @@
     // ホームで見ていた週・選んでいた曜日は持ち越さない
     homeSelectedDow = null;
     homeWeekOffset = 0;
+    // 並び替えの「キャンセル」も持ち越さない（残すと、テスト用の並び順が本来の設定に書き込まれる）
+    dragOrder = [];
+    dragOriginalOrder = [];
+    try { hideReorderBanner(); } catch (e) { /* noop */ }
     const badge = document.getElementById('adminBadge');
     if (badge) badge.style.display = 'none';
     // テーマカラーを通常設定に戻す
@@ -13653,6 +13717,65 @@
     return lastW;
   }
 
+  // テストモード：仮の記録1種目ぶん。本物の記録と同じ形にそろえる
+  // （形が違うと、記録の編集画面でセットが1つも表示されず、セット数の＋−で壊れる）
+  function buildAdminMockExerciseRecord(ex, targetWeight, pattern, duration) {
+    const targetSets = ex.targetSets || 3;
+    const sideAt = (i) => {
+      const start = ex.startSide || 'R';
+      return (i % 2 === 0) ? start : (start === 'R' ? 'L' : 'R');
+    };
+    const base = {
+      name: ex.name,
+      bilateral: !!ex.bilateral,
+      startSide: ex.startSide || 'R',
+      targetSets: targetSets,
+      currentSets: targetSets,
+      duration: duration
+    };
+    if (ex.core || ex.other) {
+      // 体幹・その他：秒数の記録（タイマーなしは記録なしで完了のみ）
+      const sec = ex.coreSec || ex.otherSec || null;
+      const recs = [];
+      if (sec) {
+        for (let i = 0; i < targetSets; i++) {
+          const r = { seconds: sec };
+          if (ex.bilateral) r.side = sideAt(i);
+          recs.push(r);
+        }
+      }
+      return Object.assign(base, {
+        core: !!ex.core, coreSec: ex.coreSec || null,
+        other: !!ex.other, otherSec: ex.otherSec || null,
+        setRecords: recs, judge: 'ok'
+      });
+    }
+    const targetReps = ex.targetReps || 10;
+    const setRecords = [];
+    for (let i = 0; i < targetSets; i++) {
+      let reps = targetReps;
+      if (pattern === 1 && i === targetSets - 1) reps = Math.max(1, targetReps - 2);
+      else if (pattern === 2 && i >= Math.ceil(targetSets / 2)) reps = Math.max(1, targetReps - 1);
+      const r = { weight: targetWeight, reps: reps };
+      if (ex.bilateral) r.side = sideAt(i);
+      setRecords.push(r);
+    }
+    const allCleared = setRecords.every(r => r.reps >= targetReps);
+    const lastReps = setRecords[setRecords.length - 1].reps;
+    return Object.assign(base, {
+      machineKind: ex.machineKind || 'plate',
+      targetWeight: targetWeight,
+      targetReps: targetReps,
+      currentWeight: targetWeight,
+      currentReps: lastReps,
+      weight: targetWeight,
+      reps: lastReps,
+      sets: targetSets,
+      setRecords: setRecords,
+      judge: allCleared ? 'ok' : 'keep'
+    });
+  }
+
   // ----- テストモード：単一の仮セッションを動的に生成（曜日切替で履歴にない場合用） -----
   function buildAdminSyntheticSession(menuId) {
     const exercises = getMenuExercises(menuId).filter(ex => !ex.cardio && !ex.hiit);
@@ -13660,28 +13783,9 @@
     const now = new Date();
     let exIdx = 0;
     const sessionExercises = exercises.map(ex => {
-      const targetReps = ex.targetReps || 10;
-      const targetWeight = ex.targetWeight || 60;
-      const targetSets = ex.targetSets || 3;
-      const pattern = exIdx % 4;
-      const setRecords = [];
-      for (let i = 0; i < targetSets; i++) {
-        let reps = targetReps;
-        if (pattern === 1 && i === targetSets - 1) reps = Math.max(1, targetReps - 2);
-        else if (pattern === 2 && i >= Math.ceil(targetSets / 2)) reps = Math.max(1, targetReps - 1);
-        setRecords.push({ weight: targetWeight, reps: reps });
-      }
-      const allCleared = setRecords.every(r => r.reps >= targetReps);
+      const rec = buildAdminMockExerciseRecord(ex, ex.targetWeight || 60, exIdx % 4, 8 * 60);
       exIdx++;
-      return {
-        name: ex.name,
-        weight: targetWeight,
-        reps: setRecords[setRecords.length - 1].reps,
-        sets: targetSets,
-        setRecords: setRecords,
-        judge: allCleared ? 'ok' : 'keep',
-        duration: 8 * 60
-      };
+      return rec;
     });
     return {
       date: now.toISOString(),
@@ -13717,24 +13821,9 @@
         // 0.5kg単位に丸める
         targetWeight = Math.round(targetWeight * 2) / 2;
         const pattern = (dayIdx + exIdx) % 4;
-        const setRecords = [];
-        for (let i = 0; i < targetSets; i++) {
-          let reps = targetReps;
-          if (pattern === 1 && i === targetSets - 1) reps = Math.max(1, targetReps - 2);
-          else if (pattern === 2 && i >= Math.ceil(targetSets / 2)) reps = Math.max(1, targetReps - 1);
-          setRecords.push({ weight: targetWeight, reps: reps });
-        }
-        const allCleared = setRecords.every(r => r.reps >= targetReps);
+        const rec = buildAdminMockExerciseRecord(ex, targetWeight, pattern, 8 * 60 + Math.floor(Math.random() * 4 * 60));
         exIdx++;
-        return {
-          name: ex.name,
-          weight: targetWeight,
-          reps: setRecords[setRecords.length - 1].reps,
-          sets: targetSets,
-          setRecords: setRecords,
-          judge: allCleared ? 'ok' : 'keep',
-          duration: 8 * 60 + Math.floor(Math.random() * 4 * 60)
-        };
+        return rec;
       });
       return {
         date: sessionDate.toISOString(),
@@ -14116,40 +14205,35 @@
 
     const tasks = [];
 
-    // 1. localStorage / sessionStorage を全削除（同期）
-    try { localStorage.clear(); } catch (e) {}
-    try { sessionStorage.clear(); } catch (e) {}
+    // 1. このアプリのデータを全削除（同期）。
+    //    同じ配信元（ドメイン）に置かれた別のアプリのデータは消さないよう、このアプリの項目だけを対象にする
+    const clearOwnKeys = (store) => {
+      try {
+        const keys = [];
+        for (let i = 0; i < store.length; i++) keys.push(store.key(i));
+        keys.forEach((k) => {
+          if (k && (k.indexOf('wo_') === 0 || k.indexOf('kinlog_') === 0 || k === 'soundType')) store.removeItem(k);
+        });
+      } catch (e) {}
+    };
+    clearOwnKeys(localStorage);
+    clearOwnKeys(sessionStorage);
 
-    // 2. Service Worker のキャッシュを全削除（非同期）
+    // 2. このアプリが以前使っていたキャッシュを削除（非同期）
     if ('caches' in window) {
       tasks.push(
         caches.keys()
-          .then((keys) => Promise.all(keys.map((k) => caches.delete(k).catch(() => {}))))
+          .then((keys) => Promise.all(keys.filter((k) => String(k).indexOf('kinlog') === 0).map((k) => caches.delete(k).catch(() => {}))))
           .catch(() => {})
       );
     }
 
-    // 3. Service Worker 自身を全てアンインストール（非同期）
+    // 3. このアプリの Service Worker をアンインストール（非同期）
     if ('serviceWorker' in navigator) {
+      const appBase = new URL('./', location.href).href;
       tasks.push(
         navigator.serviceWorker.getRegistrations()
-          .then((regs) => Promise.all(regs.map((r) => r.unregister().catch(() => {}))))
-          .catch(() => {})
-      );
-    }
-
-    // 4. IndexedDB を全削除（将来のため・存在すれば）
-    if (window.indexedDB && indexedDB.databases) {
-      tasks.push(
-        indexedDB.databases()
-          .then((dbs) => Promise.all((dbs || []).map((db) => {
-            return new Promise((resolve) => {
-              try {
-                const req = indexedDB.deleteDatabase(db.name);
-                req.onsuccess = req.onerror = req.onblocked = () => resolve();
-              } catch (e) { resolve(); }
-            });
-          })))
+          .then((regs) => Promise.all(regs.filter((r) => String(r.scope || '').indexOf(appBase) === 0).map((r) => r.unregister().catch(() => {}))))
           .catch(() => {})
       );
     }
@@ -14335,7 +14419,7 @@
         const activeIdx = workoutSession.exercises.findIndex(ex => {
           if (!ex.exStarted) return false;
           if (ex.duration) return false;
-          if (ex.judge === 'skip' || ex.judge === 'ok') return false;
+          if (ex.judge === 'skip' || ex.judge === 'ok' || ex.judge === 'keep') return false;
           return true;
         });
         if (activeIdx >= 0) {
@@ -14619,6 +14703,8 @@
     currentWorkout = getMenu(menuId);
     workoutSession = {
       menuId, date: new Date().toISOString(),
+      // 開始時のメニュー名（一時保管中にメニューを削除しても、記録に名前が残るように）
+      menuName: currentWorkout.fullName || currentWorkout.name,
       exercises: currentWorkout.exercises.filter(e => e && !e.stored).map(e => buildSessionExerciseFromDef(e)),
       // チンニングの重量計算に使う体重（未入力なら null）
       bodyWeight: loadBodyWeight()
@@ -15647,11 +15733,11 @@
           </div>
           ${ex.bilateral ? `
           <button class="nav-btn-side ${(ex.currentSide || 'R') === 'R' ? 'side-r' : 'side-l'}" onclick="toggleSide(${idx})" title="記録する側を切り替え" ${(ex.setRecords.length % 2 !== 0 || ex.setRecords.length >= getTotalSetsCount(ex)) ? 'disabled' : ''}>${sideLabel(ex.currentSide || 'R')}</button>
-          <button class="nav-btn-step back" onclick="stepBack(${idx})" ${ex.setRecords.length === 0 ? 'disabled' : ''}>
+          <button class="nav-btn-step back" onclick="stepBack(${idx})" ${(ex.setRecords.length === 0 || ex.judge === 'skip') ? 'disabled' : ''}>
             戻る
           </button>
           ` : `
-          <button class="nav-btn-step back" onclick="stepBack(${idx})" ${ex.setRecords.length === 0 ? 'disabled' : ''}>
+          <button class="nav-btn-step back" onclick="stepBack(${idx})" ${(ex.setRecords.length === 0 || ex.judge === 'skip') ? 'disabled' : ''}>
             戻る
           </button>
           `}
@@ -16031,7 +16117,8 @@
       document.getElementById('r-' + idx).textContent = ex.currentReps;
     } else if (field === 'sets') {
       // 前回記録を8セットまで表記できるよう上限8（左右は内部×2で16）
-      const setsCap = ex.bilateral ? 16 : 8;
+      // （過去の記録の追加では上限より多いセットを残せる。その記録を編集する時に上限まで切り落とさない）
+      const setsCap = Math.max(ex.bilateral ? 16 : 8, ex.currentSets || 0);
       const prevSets = ex.currentSets;
       const nextSets = Math.max(1, Math.min(setsCap, ex.currentSets + delta));
       if (nextSets === prevSets) return;
@@ -16058,13 +16145,16 @@
       if (ex.bilateral && (recLen - ex.setRecords.length) % 2 === 1) {
         ex.currentSide = (ex.currentSide || 'R') === 'R' ? 'L' : 'R';
       }
+      if ((ex.core || ex.other) && coreTimers[idx] && ex.setRecords.length >= ex.currentSets) {
+        clearCoreTimerState(idx);
+      }
       syncAfterSetCountChange(ex, prevNextIsMax);
       renderExerciseList();
     } else if (field === 'maxSets') {
       // MAXセット数の調整：bilateralは2刻み（最大4=2セット相当）、それ以外は1刻み（最大2）
       if (!ex.maxTraining || !ex.maxTraining.enabled) return;
       const minSets = ex.bilateral ? 2 : 1;
-      const maxSets = ex.bilateral ? 4 : 2;
+      const maxSets = Math.max(ex.bilateral ? 4 : 2, ex.maxTraining.sets || 0);
       const prevMaxSets = ex.maxTraining.sets;
       const nextMaxSets = Math.max(minSets, Math.min(maxSets, ex.maxTraining.sets + delta));
       if (nextMaxSets === prevMaxSets) return;
@@ -16075,7 +16165,13 @@
         return;
       }
       const prevNextIsMax = isMaxSetIndex(ex, ex.setRecords.length);
+      const recLenBeforeMax = ex.setRecords.length;
       ex.maxTraining.sets = nextMaxSets;
+      // MAXが前で減らした時：減らした分のMAXの記録は必ず外す
+      // （外さないと、MAXの記録が通常セット①の枠に入り、通常セットとして残ってしまう）
+      if (ex.maxTraining.position === 'before' && nextMaxSets < prevMaxSets && recLenBeforeMax > nextMaxSets) {
+        ex.setRecords.splice(nextMaxSets, Math.min(prevMaxSets, recLenBeforeMax) - nextMaxSets);
+      }
       // setRecordsが超えてしまうケースを防ぐ。
       // MAXが先頭(position='before')の場合、末尾sliceだと通常セットの記録が消えるため、
       // 先頭ブロック（旧MAX領域）側から超過分を取り除く
@@ -16094,9 +16190,28 @@
           ex.setRecords = ex.setRecords.slice(0, total);
         }
       }
+      // 左右種目：外した記録が奇数件なら、次に記録する側も1つ戻す
+      if (ex.bilateral && (recLenBeforeMax - ex.setRecords.length) % 2 === 1) {
+        ex.currentSide = (ex.currentSide || 'R') === 'R' ? 'L' : 'R';
+      }
       syncAfterSetCountChange(ex, prevNextIsMax);
       renderExerciseList();
     }
+  }
+  // 完了・スキップの状態が変わると「今、時間を数える種目」が入れ替わる。途中の種目はどれも、
+  // 止まった所から数え直す（開始時点から数え直すと、他の種目を行っていた時間まで含まれてしまう）。
+  // 過去の記録の編集中は時間を動かさないので何もしない
+  function rebaseRunningExercises() {
+    if (editingHistoryDate || !workoutSession || !Array.isArray(workoutSession.exercises)) return;
+    workoutSession.exercises.forEach(e => { if (e && e.exStarted && !e.duration) e._elapsedAtStart = null; });
+  }
+  // 体幹・その他：残っているカウントダウンを片付ける（0到達のアラートが鳴っていれば止める）
+  function clearCoreTimerState(idx) {
+    const ct = coreTimers[idx];
+    if (!ct) return;
+    if (ct.handle) clearInterval(ct.handle);
+    if (ct.completed && typeof stopNotifyLoop === 'function') { try { stopNotifyLoop(); } catch (e) { /* noop */ } }
+    delete coreTimers[idx];
   }
   // セット数を変えた後の状態合わせ（筋トレ種目のみ。体幹・有酸素などは完了ボタンで確定するので対象外）
   // ・記録が全セット分そろった → 判定と種目の時間を確定（確定しないと、その種目を終えられなくなる）
@@ -16107,12 +16222,7 @@
     if (ex.judge === 'skip') return;
     const hadJudge = ex.judge;
     autoJudgeExercise(ex);
-    // 完了の状態が変わると「今、時間を数える種目」が入れ替わる。途中の種目はどれも、
-    // 止まった所から数え直す（開始時点から数え直すと、他の種目を行っていた時間まで含まれてしまう）
-    const rebaseRunning = () => {
-      if (editingHistoryDate || !workoutSession || !Array.isArray(workoutSession.exercises)) return;
-      workoutSession.exercises.forEach(e => { if (e && e.exStarted && !e.duration) e._elapsedAtStart = null; });
-    };
+    const rebaseRunning = rebaseRunningExercises;
     if (ex.judge) {
       if (!ex.duration) {
         // 完了が外れる前の時間を控えてあれば、それを下回らないように戻す
@@ -16699,12 +16809,12 @@
           <div class="hiit-rounds-wrap">
             <div class="hiit-main-row hiit-main-row-nocounter">
               <div class="hiit-simple-time hiit-time-with-steps ${(timerState.running || isAllDone) ? 'running' : ''} ${(!timerState.running && timerState.elapsed > 0 && remainingSec > 0 && !timerState.completed) ? 'paused' : ''} ${timerState.completed ? 'done' : ''}" id="hiitRoundTime-${idx}" data-target="${roundTargetSec}" onclick="toggleHiitRoundTimer(${idx})">
-                <button class="hiit-time-step minus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, -10)" ${(timerState.running || isAllDone) ? 'disabled' : ''} title="−10秒">−</button>
+                <button class="hiit-time-step minus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, -10)" ${(timerState.running || timerState.completed || isAllDone) ? 'disabled' : ''} title="−10秒">−</button>
                 <div class="hiit-time-center">
                   <span class="hiit-simple-time-value">${formatDuration(isAllDone ? 0 : remainingSec)}</span>
                   <span class="hiit-simple-time-hint">※タップ</span>
                 </div>
-                <button class="hiit-time-step plus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, 10)" ${(timerState.running || isAllDone) ? 'disabled' : ''} title="+10秒">+</button>
+                <button class="hiit-time-step plus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, 10)" ${(timerState.running || timerState.completed || isAllDone) ? 'disabled' : ''} title="+10秒">+</button>
                 ${workoutSession.oneOff ? `<button class="hiit-simple-reset hiit-reset-in" onclick="event.stopPropagation(); resetHiitRoundTimer(${idx})" ${(timerState.running || isAllDone) ? 'disabled' : ''} title="リセット">⟲</button>` : ''}
               </div>
               ${workoutSession.oneOff ? '' : `<button class="hiit-simple-reset" onclick="resetHiitRoundTimer(${idx})" ${(timerState.running || isAllDone) ? 'disabled' : ''} title="リセット">⟲</button>`}
@@ -16874,7 +16984,8 @@
     // - タイマー稼働中 or 0到達待機中: setRecords.length + 1（実行中のセット番号）
     // - 全完了: setRecords.length (=totalSets)
     const coreState = coreTimers[idx];
-    const isCoreInProgress = !!(coreState && (coreState.running || coreState.completed || coreState.waiting));
+    // （アラートを止めた後の待機中は、そのセットを記録済みなので＋1しない）
+    const isCoreInProgress = !!(coreState && (coreState.running || coreState.completed));
     let currentSetNum;
     if (workoutSession.oneOff) {
       // 単発：数字は常に「完了セット数」（HIITと同仕様。アラートを止めた時点で+1）
@@ -16887,7 +16998,7 @@
       currentSetNum = ex.setRecords.length;
     }
     // 単発：アラート停止直後（記録済み+タイマーがリセット位置）だけ現在数をオレンジ（HIITと同仕様）
-    const coreIdle = !coreState || (!coreState.running && !coreState.completed && !coreState.waiting && !(coreState.elapsed > 0));
+    const coreIdle = !coreState || (!coreState.running && !coreState.completed && !(coreState.elapsed > 0));
     const coreSetJustDone = !!(workoutSession.oneOff && coreIdle && ex.setRecords.length > 0);
     // 全セット記録済みならタイマー枠を緑（completed状態）
     const allSetsRecorded = ex.setRecords.length >= totalSets;
@@ -16981,6 +17092,12 @@
     if (ex) {
       const totalSets = ex.currentSets || ex.targetSets || 1;
       if (Array.isArray(ex.setRecords) && ex.setRecords.length >= totalSets) {
+        // セット数を減らした等で、カウントダウンやアラートが残っていれば片付ける
+        // （片付けないと、止められないまま0で鳴り、次の種目へ進んでも鳴り続ける）
+        if (state.running || state.completed || state.waiting || state.elapsed > 0) {
+          clearCoreTimerState(idx);
+          renderExerciseList();
+        }
         return;
       }
     }
@@ -17011,15 +17128,28 @@
         toast(`${ex.setRecords.length}セット目を記録`);
         return;
       }
-      // 非最終セット：1回目タップ=アラート停止+待機、2回目=次セット
+      // 非最終セット：1回目タップ=アラート停止＋そのセットを記録して待機、2回目=次セット開始
+      // （記録を2回目のタップまで持ち越すと、休憩中に画面を離れた時・アプリが落ちた時に、終えたセットが消える）
       state.completed = false;
       state.waiting = true;
-      updateCoreCountdownDisplay(idx);
+      if (ex) {
+        const target = (state.doneSec != null) ? state.doneSec : (ex.coreSec != null ? ex.coreSec : 30);
+        const rec = { seconds: target };
+        if (ex.bilateral) {
+          rec.side = ex.currentSide || 'R';
+          ex.currentSide = rec.side === 'R' ? 'L' : 'R';
+        }
+        if (!Array.isArray(ex.setRecords)) ex.setRecords = [];
+        ex.setRecords.push(rec);
+      }
+      delete state.doneSec;
       // 【新仕様】アラート停止と同時にインターバルタイマー自動スタート
       // （bilateralの同セット内側切替時も含む。最後の種目のときは startInterval内で抑制される）
       try {
         if (typeof startInterval === 'function') startInterval();
       } catch (_) { /* noop */ }
+      renderExerciseList();
+      if (ex) toast(`${ex.setRecords.length}セット目を記録`);
       return;
     }
     if (state.waiting) {
@@ -17028,32 +17158,9 @@
         if (typeof flashIntervalAlert === 'function') flashIntervalAlert();
         return;
       }
-      // 2回目タップ：セット記録 + 次セットに進める + 自動でカウントダウン開始
+      // 2回目タップ：次セットに進める + 自動でカウントダウン開始（記録は1回目のタップで済んでいる）
       state.waiting = false;
-      const target = (state.doneSec != null) ? state.doneSec : (ex && ex.coreSec != null ? ex.coreSec : 30);
       delete state.doneSec;
-      if (ex) {
-        const totalSets = ex.currentSets || ex.targetSets || 1;
-        if (Array.isArray(ex.setRecords) && ex.setRecords.length < totalSets) {
-          const rec = { seconds: target };
-          if (ex.bilateral) {
-            rec.side = ex.currentSide || 'R';
-            ex.currentSide = rec.side === 'R' ? 'L' : 'R';
-          }
-          ex.setRecords.push(rec);
-          const isLast = ex.setRecords.length >= totalSets;
-          if (isLast) {
-            // 全セット完了：duration確定＋judge=ok（最終）
-            ex.duration = ex.elapsedSeconds || 0;
-            // 最終セット時は完了ボタンが押せる状態に
-            renderExerciseList();
-            toast('全セット完了');
-            return;
-          }
-          renderExerciseList();
-          toast(`${ex.setRecords.length}セット目を記録`);
-        }
-      }
       // 次セットのカウントダウン自動スタート
       const newState = coreTimers[idx];
       if (newState) {
@@ -17265,6 +17372,7 @@
     if (ex.judge === 'ok') {
       ex.judge = null;
       ex.duration = null;
+      rebaseRunningExercises();
       let removedRec = null;
       if (ex.setRecords.length > 0) removedRec = ex.setRecords.pop();
       // タイマー初期化
@@ -17318,6 +17426,7 @@
     if (ex.judge === 'ok') {
       ex.judge = null;
       ex.duration = null;
+      rebaseRunningExercises();
       // 上タイマー再開
       if (typeof isElapsedRunning === 'function' && !isElapsedRunning()) {
         if (typeof startElapsedTimer === 'function') startElapsedTimer();
@@ -17336,6 +17445,7 @@
     if (ex.judge === 'ok') {
       ex.judge = null;
       ex.duration = null;
+      rebaseRunningExercises();
       // 上タイマー再開
       if (typeof isElapsedRunning === 'function' && !isElapsedRunning()) {
         if (typeof startElapsedTimer === 'function') startElapsedTimer();
@@ -17385,6 +17495,7 @@
       }
       ex.duration = ex.elapsedSeconds || 0;
       ex.judge = 'ok';
+      clearCoreTimerState(idx);
       // 【仕様変更】完了時も上タイマーは止めない。インターバルは自動スタート
       try {
         if (typeof startInterval === 'function') {
@@ -17902,7 +18013,7 @@
     }
     const el = document.getElementById(`hiitRoundTime-${idx}`);
     const ex = workoutSession.exercises[idx];
-    const target = ex && ex.roundTargetSec != null ? ex.roundTargetSec : 40;
+    const target = ex && ex.roundTargetSec != null ? ex.roundTargetSec : ((ex && ex.protocol && ex.protocol.roundSec) || 40);
     if (el) {
       const valEl = el.querySelector('.hiit-simple-time-value');
       if (valEl) {
@@ -17984,6 +18095,7 @@
     if (ex.judge === 'ok') {
       ex.judge = null;
       ex.duration = null;
+      rebaseRunningExercises();
     }
     // 独立タイマーもリセット
     redoHiitRound(idx);
@@ -18001,8 +18113,12 @@
     let next = cur + delta;
     // 10秒の倍数に揃える
     next = Math.round(next / 10) * 10;
+    // 上限：体幹と単発は3分。メニューの「その他」は登録できる長さ（59分台）まで。
+    // 上限より長い設定を、＋−で上限まで縮めない
+    const hi = (ex.other && !(workoutSession && workoutSession.oneOff)) ? 3590 : 180;
+    if (delta > 0 && cur >= hi) return;
     if (next < 10) next = 10;
-    if (next > 180) next = 180;
+    if (delta > 0 && next > hi) next = hi;
     if (next === cur) return;
     ex.coreSec = next;
     // 表示更新
@@ -18034,7 +18150,8 @@
     if (!ex) return;
     // 稼働中は調整不可
     const hiitStateNow = hiitRoundTimers && hiitRoundTimers[idx];
-    if (hiitStateNow && hiitStateNow.running) return;
+    // アラート中も不可（終えた1本が記録されないまま取り消されてしまう）
+    if (hiitStateNow && (hiitStateNow.running || hiitStateNow.completed)) return;
     const cur = ex.roundTargetSec != null ? ex.roundTargetSec : (ex.protocol && ex.protocol.roundSec) || 40;
     // 通常：10秒の倍数に揃える、最小10秒・最大180秒（3分）でクランプ
     let unitStep = 10, lo = 10, hi = 180;
@@ -19558,6 +19675,9 @@
     const destExsAll = ((importTarget === 'session')
       ? ((workoutSession && workoutSession.exercises) || [])
       : (getMenuExercises(destId) || [])).filter(e => e && e.name);
+    // 取り込み先メニューの代替種目の名前（同名を取り込むと、代替の登録が消える）
+    const destSwapNames = new Set((importTarget === 'session') ? []
+      : getSwapCandidatesByMenu(destId).map(c => c && c.name).filter(Boolean));
     // 保管中の種目は取り込み対象にしない（メニュー本体に出ていないため）。
     // 同名が並ぶ場合は先頭だけを出す（行と種目名を1対1にして選択状態のズレを防ぐ）
     const seenNames = {};
@@ -19575,14 +19695,15 @@
     list.innerHTML = srcExs.map(ex => {
       // 同名だけでなく「既に記録を共有している種目」も取り込み不可にする
       // （同じ linkId が1メニュー内に2つあると前回記録を奪い合う）
-      const already = destExsAll.some(e => e.name === ex.name || (ex.linkId && e.linkId === ex.linkId));
+      const already = destExsAll.some(e => e.name === ex.name || (ex.linkId && e.linkId === ex.linkId))
+        || destSwapNames.has(ex.name);
       const sel = importSelectedNames.indexOf(ex.name) >= 0;
       let params = '';
       if (ex.cardio) params = '有酸素';
       else if (ex.hiit) params = 'HIIT';
       else if (ex.core) params = '体幹';
       else if (ex.other) params = 'その他';
-      else if (ex.weight != null && ex.reps != null) params = Number(ex.weight).toFixed(1) + 'kg × ' + ex.reps + '回 × ' + (ex.sets || 0) + 'セット';
+      else if (ex.weight != null && ex.reps != null) params = Number(ex.weight).toFixed(1) + 'kg × ' + ex.reps + '回 × ' + swapSetsText({ sets: (ex.sets || 0), bilateral: !!ex.bilateral }, 'セット');
       const note = already ? '<div class="import-ex-note">このメニューに既にあります</div>' : '';
       return '<div class="import-ex-item' + (sel ? ' selected' : '') + (already ? ' disabled' : '') + '" data-ex-name="' + escapeAttr(ex.name) + '">'
         + '<div class="import-ex-check">✓</div>'
@@ -19649,6 +19770,7 @@
     pushUndoSnapshot();
     const srcExs = [...getMenuExercises(srcId)];
     const destExs = [...getMenuExercises(destId)];
+    const destSwapNames = new Set(getSwapCandidatesByMenu(destId).map(c => c && c.name).filter(Boolean));
     let added = 0, srcChanged = false;
     names.forEach((name, n) => {
       const si = srcExs.findIndex(e => e && e.name === name && !e.stored);
@@ -19657,6 +19779,8 @@
       // 同名の種目、または既に同じ記録リンクの種目があれば取り込まない。
       // （同じ linkId が1メニュー内に2つあると link:: の前回記録を奪い合う）
       if (destExs.some(e => e && (e.name === name || (srcLink && e.linkId === srcLink)))) return;
+      // 代替に同名がある時も取り込まない（取り込むと代替の登録が消える）
+      if (destSwapNames.has(name)) return;
       let linkId = srcLink;
       if (!linkId) {
         // 元種目にも linkId を付けて双方向で共有させる
@@ -19936,6 +20060,17 @@
     }
     // 元の種目をスキップ状態に
     origEx.judge = 'skip';
+    // 外した種目に体幹などのカウントダウンが残っていれば片付ける（0到達のアラートが鳴っていれば止める）
+    clearCoreTimerState(exIdx);
+    {
+      const ht = hiitRoundTimers[exIdx];
+      if (ht) {
+        if (ht.handle) clearInterval(ht.handle);
+        if (ht.completed && typeof stopNotifyLoop === 'function') { try { stopNotifyLoop(); } catch (e) { /* noop */ } }
+        delete hiitRoundTimers[exIdx];
+      }
+    }
+    rebaseRunningExercises();
     // 新しい種目を元の種目の直下に追加
     const newEx = {
       name: candidate.name,
@@ -20003,8 +20138,11 @@
       const origEx = workoutSession.exercises[adjIdx];
       if (origEx && origEx.judge === 'skip') {
         origEx.judge = null;
+        // 全セット記録済みの元種目は判定を戻す（戻さないと、記録を増やせないまま完了もできない）
+        if (!(origEx.cardio || origEx.hiit || origEx.core || origEx.other)) autoJudgeExercise(origEx);
       }
     }
+    rebaseRunningExercises();
     closeSwapModal();
     renderExerciseList();
     toast('元の種目に戻しました');
@@ -20650,7 +20788,9 @@
       allMenus: JSON.parse(JSON.stringify(loadCustomMenus())),
       allSwap: JSON.parse(JSON.stringify(loadSwapPool())),
       // 種目名の変更で追随させた一時保管分も、元に戻す時に一緒に戻す
-      suspendRaw: getSuspendRaw()
+      suspendRaw: getSuspendRaw(),
+      // 代替種目の「削除した印」（戻さないと、追加を取り消した代替種目が履歴から復活する）
+      swapRemoved: JSON.parse(JSON.stringify(loadSwapRemoved()))
     };
     undoStack.push(snapshot);
     if (undoStack.length > UNDO_MAX) undoStack.shift();
@@ -20752,6 +20892,9 @@
       // （リンク先メニューへの伝播や複製元への自動追加も一緒に取り消される）
       saveCustomMenus(snap.allMenus);
       saveSwapPool(snap.allSwap || {});
+      if (snap.swapRemoved) {
+        try { saveSwapRemoved(snap.swapRemoved); } catch (e) { /* noop */ }
+      }
       if (Object.prototype.hasOwnProperty.call(snap, 'suspendRaw')) {
         try { setSuspendRaw(snap.suspendRaw); } catch (e) { /* noop */ }
       }
@@ -21406,8 +21549,8 @@
       // 代替種目からの移動
       const swapList = getSwapCandidatesByMenu(menuId);
       const target = swapList[exIdx];
-      if (!target) { closeExMoveModal(); return; }
-      if (dest === 'swap') { closeExMoveModal(); return; } // 同じ場所
+      if (!target) { undoStack.pop(); closeExMoveModal(); return; }
+      if (dest === 'swap') { undoStack.pop(); closeExMoveModal(); return; } // 同じ場所
       // メインまたは保管に追加
       const exercises = [...getMenuExercises(menuId)];
       const newEx = {
@@ -21435,6 +21578,7 @@
         ? exercises.some(e => e && e.name === target.name && e.stored)
         : exercises.some(e => e && e.name === target.name && !e.stored);
       if (dup) {
+        undoStack.pop();
         closeExMoveModal();
         toast('同名の種目が既にあります');
         return;
@@ -21447,6 +21591,14 @@
       // メイン本体（main/stored/swappedFrom）からの移動
       const exercises = [...getMenuExercises(menuId)];
       const ex = { ...exercises[exIdx] };
+      // 移動先の区分に同名の種目がある時は移さない（同名が並ぶと「前回」の記録を取り合う）
+      if ((dest === 'main' || dest === 'storage')
+          && exercises.some((e, i) => i !== exIdx && e && e.name === ex.name && (!!e.stored === (dest === 'storage')))) {
+        undoStack.pop();
+        closeExMoveModal();
+        toast('同名の種目が既にあります');
+        return;
+      }
       if (dest === 'main') {
         delete ex.stored;
         exercises[exIdx] = ex;
@@ -22497,6 +22649,22 @@
 
     if (exerciseFormContext.mode === 'menu-edit') {
       const { menuId, exIdx } = exerciseFormContext;
+      {
+        // 同じメニューに同名の種目（メイン・保管・代替）がある時は保存しない。
+        // （メインと代替が同名だと、次にこの画面を開いた時・起動した時に、代替の登録が元に戻せない形で消える。
+        //   メイン同士が同名だと「前回」の記録を取り合う）。名前を変えていない編集は対象外
+        const curExs = getMenuExercises(menuId);
+        const isEditing = (exIdx !== null && exIdx !== undefined);
+        const curName = (isEditing && curExs[exIdx]) ? curExs[exIdx].name : null;
+        if (curName !== exerciseData.name) {
+          const dupMain = curExs.some((e, i) => e && e.name === exerciseData.name && !(isEditing && i === exIdx));
+          const dupSwap = getSwapCandidatesByMenu(menuId).some(c => c && c.name === exerciseData.name);
+          if (dupMain || dupSwap) {
+            toast('同名の種目が既にあります');
+            return;
+          }
+        }
+      }
       pushUndoSnapshot();
       const exercises = [...getMenuExercises(menuId)];
       const isNewAdd = (exIdx === null || exIdx === undefined);
@@ -22534,7 +22702,7 @@
       if (isNewAdd && !exerciseData.cardio && !exerciseData.hiit) {
         const userMenus = loadUserMenus();
         const selfMenu = userMenus[menuId];
-        if (selfMenu && selfMenu.dupFrom) {
+        if (selfMenu && selfMenu.dupFrom && getMenu(selfMenu.dupFrom)) {
           const srcId = selfMenu.dupFrom;
           // 新規種目に linkId が無ければ付与（元と共有するため）
           let linkId = exerciseData.linkId;
@@ -22547,7 +22715,8 @@
           }
           // 元メニューに同名種目が無ければ、保管として追加
           const srcExs = [...getMenuExercises(srcId)];
-          const exists = srcExs.some(e => e && e.name === exerciseData.name);
+          const exists = srcExs.some(e => e && e.name === exerciseData.name)
+            || getSwapCandidatesByMenu(srcId).some(c => c && c.name === exerciseData.name);
           if (!exists) {
             srcExs.push({ ...exerciseData, linkId, stored: true });
             setMenuExercises(srcId, srcExs);
@@ -23457,6 +23626,7 @@
     if (!ex) return;
     ex.elapsedSeconds = 0;
     ex.duration = null;
+    delete ex._heldDuration;
     // 開始前の状態へ完全に戻す。exStarted/_elapsedAtStartを残すと、
     // 上タイマー再開後の最初のtickで旧経過時間が復活してしまう
     ex.exStarted = false;
@@ -23824,6 +23994,7 @@
     const isBilateralMidSet = ex.bilateral && (ex.setRecords.length % 2 === 1);
     if (isLast) {
       ex.duration = ex.elapsedSeconds || 0;
+      delete ex._heldDuration;
       // 【仕様変更】完了時も上タイマーは止めない（次種目で継続して時間計測する）
       // インターバルは完了時にも自動スタート（種目切替時も休憩時間を計測）
       try {
@@ -23898,6 +24069,8 @@
   function stepBack(exIdx) {
     const ex = workoutSession.exercises[exIdx];
     if (ex.setRecords.length === 0) return;
+    // スキップ中（代替で外した種目など）は戻さない（戻すとスキップが外れ、完了できなくなる）
+    if (ex.judge === 'skip') return;
     const lastIdx = ex.setRecords.length - 1;
     const removed = ex.setRecords[lastIdx];
     const totalSets = getTotalSetsCount(ex);
@@ -23905,6 +24078,7 @@
     ex.setRecords.pop();
     if (wasLast) {
       ex.duration = null;
+      rebaseRunningExercises();
     }
     if (removed) {
       ex.currentWeight = chinRestoreWeight(ex, removed);
@@ -23946,6 +24120,7 @@
     if (ex.judge === 'ok') {
       ex.judge = null;
       ex.duration = null;
+      rebaseRunningExercises();
       // 上タイマー再開
       if (typeof isElapsedRunning === 'function' && !isElapsedRunning()) {
         if (typeof startElapsedTimer === 'function') startElapsedTimer();
@@ -24362,14 +24537,15 @@
     if (ex.judge === 'skip') {
       // スキップ解除
       ex.judge = null;
-      // setRecordsに基づいて自動再判定
-      autoJudgeExercise(ex);
+      // setRecordsに基づいて自動再判定（筋トレ種目のみ。体幹・有酸素などは完了ボタンで確定する）
+      if (!(ex.cardio || ex.hiit || ex.core || ex.other)) autoJudgeExercise(ex);
       toast('スキップ解除');
     } else {
       // スキップ設定（既存のセット記録があれば保持するが判定はskip優先）
       ex.judge = 'skip';
       toast('⊘ この種目をスキップ');
     }
+    rebaseRunningExercises();
     renderExerciseList();
     if (navigator.vibrate) navigator.vibrate(15);
   }
@@ -25206,11 +25382,11 @@
     customBtn.onclick = () => {
       const name = prompt('代替種目名を入力してください', '');
       if (name && name.trim()) {
+        // セット数は渡さない（今の行をそのまま使う。左右の種目で渡すと、数え方の違いで半分になり入力済みの行が消える）
         applyPastEntrySwap(idx, {
           name: name.trim(),
           weight: ex.targetWeight,
-          reps: ex.targetReps,
-          sets: ex.targetSets
+          reps: ex.targetReps
         });
         closePastEntrySwapModal();
       }
@@ -25232,6 +25408,11 @@
     ex.name = candidate.name;
     // 元の種目の記録リンクは引き継がない（引き継ぐと、代替の記録が元の種目の「前回」になる）
     ex.linkId = null;
+    // 代替種目にMAXセットは付けない（通常のワークアウトで選んだ代替と同じ扱い。
+    // 付けたままだと、MAXの記録まで代替の登録セット数に数えられる）
+    ex.maxTraining = null;
+    ex.maxSetData = [];
+    ex.maxSideOrders = [];
     // 代替の登録に左右の設定がある時は、入力欄の形式（単体／左右）もそれに合わせる
     // （合わせないと、左右の代替種目が単体の種目として記録され、登録のセット数もずれる）
     if (typeof candidate.bilateral === 'boolean') {
@@ -25254,6 +25435,11 @@
       const need = ex.bilateral ? effectiveSets * 2 : effectiveSets;
       while (ex.setData.length < need) ex.setData.push({});
       if (ex.setData.length > need) ex.setData.length = need;
+    }
+    {
+      // 行の数だけ入力の入れ物を用意する（形式を切り替えた直後は空になっているため）
+      const needRows = ex.bilateral ? (ex.currentSets || 1) * 2 : (ex.currentSets || 1);
+      while (ex.setData.length < needRows) ex.setData.push({});
     }
     renderPastEntryForm();
   }
@@ -25282,6 +25468,14 @@
     ex.swappedFrom = null;
     // 入力欄の形式（単体／左右）を元の種目のものへ戻す
     setPastEntryRowPaired(ex, !!orig.bilateral, orig.startSide || 'R');
+    // MAXセットの設定も元の種目のものへ戻す（左右の種目は内部で2倍のセット数で持つ）
+    ex.maxTraining = orig.maxTraining ? (() => {
+      const mt = { ...orig.maxTraining };
+      if (orig.bilateral && mt.enabled && mt.sets && mt.sets % 2 !== 0) mt.sets = mt.sets * 2;
+      return mt;
+    })() : null;
+    ex.maxSetData = [];
+    ex.maxSideOrders = [];
     ex.linkId = (orig && orig.linkId) || null;
     ex.targetWeight = orig.targetWeight !== undefined ? orig.targetWeight : (orig.weight || 0);
     ex.targetReps = orig.targetReps !== undefined ? orig.targetReps : (orig.reps || 10);
@@ -25328,6 +25522,8 @@
     // 保存対象の種目を組み立て
     const exercises = [];
     let recordedCount = 0;
+    // 回数だけ入っていて重量が空のセットがある種目（黙って記録から落とさず、保存前に知らせる）
+    let missingWeightName = null;
 
     pastEntryContext.exercises.forEach(ex => {
       if (!ex.enabled) return;
@@ -25478,12 +25674,14 @@
       } else if (isNormal) {
         // 通常種目：セット別重量・回数 + (オプション)MAX + セット単位の judge
         const setRecs = [];
+        let maxRecCount = 0;
         let hasKeep = false; // 1セットでもkeepがあればex.judge=keepにする
         // 通常セット
         const totalSets = ex.currentSets || 1;
         const internalSets = ex.bilateral ? totalSets * 2 : totalSets;
         for (let s = 0; s < internalSets; s++) {
           const v = ex.setData[s] || {};
+          if (v.reps > 0 && (v.weight === undefined || isNaN(v.weight)) && !missingWeightName) missingWeightName = ex.name;
           if (v.weight !== undefined && v.reps !== undefined && !isNaN(v.weight) && !isNaN(v.reps) && v.reps > 0) {
             const judge = v.judge || 'ok';
             if (judge === 'keep') hasKeep = true;
@@ -25512,6 +25710,7 @@
           const maxRecs = [];
           for (let s = 0; s < maxInternalSets; s++) {
             const v = ex.maxSetData[s] || {};
+            if (v.reps > 0 && (v.weight === undefined || isNaN(v.weight)) && !missingWeightName) missingWeightName = ex.name;
             if (v.weight !== undefined && v.reps !== undefined && !isNaN(v.weight) && !isNaN(v.reps) && v.reps > 0) {
               const judge = v.judge || 'ok';
               if (judge === 'keep') hasKeep = true;
@@ -25533,6 +25732,7 @@
               maxRecs.push(rec);
             }
           }
+          maxRecCount = maxRecs.length;
           // position に応じて MAX を前/後に配置
           if (mt.position === 'before') {
             exRecord.setRecords = maxRecs.concat(setRecs);
@@ -25558,10 +25758,25 @@
           exRecord.currentSets = (ex.currentSets || 1) * 2;
           exRecord.targetSets = (ex.targetSets || ex.currentSets || 1) * 2;
         }
+        // セット数は入力した数に合わせる（空欄の行を数に入れたままだと、記録の数と合わず、
+        // 後で編集した時にMAXと通常セットの枠がずれたり、完了の扱いが外れたりする）
+        {
+          const evenUp = (n) => (ex.bilateral ? Math.ceil(n / 2) * 2 : n);
+          if (setRecs.length > 0) exRecord.currentSets = evenUp(setRecs.length);
+          if (exRecord.maxTraining && exRecord.maxTraining.enabled) {
+            if (maxRecCount > 0) exRecord.maxTraining.sets = evenUp(maxRecCount);
+            else exRecord.maxTraining.enabled = false;
+          }
+        }
         exercises.push(exRecord);
         recordedCount++;
       }
     });
+
+    if (missingWeightName) {
+      toast(`「${missingWeightName}」に重量が未入力のセットがあります`);
+      return;
+    }
 
     if (recordedCount === 0) {
       toast('入力された種目がありません');
@@ -25593,51 +25808,12 @@
 
     // 前回重量を更新：過去日付の入力でも整合性を保つため、履歴全体から再構築する
     // （単純な上書きだと、最新記録より古い日付の値で前回が上書きされる問題がある）
-    const swapPool = loadSwapPool();
     if (typeof rebuildLastWeightsFromHistory === 'function') {
       rebuildLastWeightsFromHistory(hist);
     }
-    // 代替プールは新たに使われた組み合わせを追加（履歴に残るので）
-    exercises.forEach(ex => {
-      if (ex.cardio || ex.hiit || ex.core || ex.other) return;
-      if (!Array.isArray(ex.setRecords) || ex.setRecords.length === 0) return;
-      const normalSets = ex.setRecords.filter(r => !r.isMax);
-      const lastNormal = normalSets.length > 0 ? normalSets[normalSets.length - 1] : ex.setRecords[ex.setRecords.length - 1];
-      // 代替プール更新（代替を使った場合のみ）
-      // 【修正】プールのキーは「メニューID」（従来は誤って元種目名をキーにしていた）
-      // 手動編集された(manualEdit)代替種目は登録時の値を尊重し、上書きしない
-      if (ex.swappedFrom && menuId) {
-        if (!swapPool[menuId]) swapPool[menuId] = [];
-        const cands = swapPool[menuId];
-        const existIdx = cands.findIndex(c => c.name === ex.name);
-        if (existIdx >= 0 && cands[existIdx] && cands[existIdx].manualEdit) {
-          // 手動編集済みは上書きしない
-        } else if (existIdx < 0 && isSwapRemoved(menuId, ex.name)) {
-          // 設定で削除した代替種目は、記録の保存をきっかけに登録へ戻さない
-        } else {
-          // 登録済みの重量は変えない
-          const keepW = existIdx >= 0 && cands[existIdx] && typeof cands[existIdx].weight === 'number';
-          const updated = {
-            name: ex.name,
-            weight: keepW ? cands[existIdx].weight : lastNormal.weight,
-            reps: lastNormal.reps,
-            sets: ex.currentSets
-          };
-          // 種類(machineKind)は保持
-          const mk = ex.machineKind || (existIdx >= 0 && cands[existIdx] && cands[existIdx].machineKind);
-          if (mk) updated.machineKind = mk;
-          // 位置は保持
-          const pl = existIdx >= 0 && cands[existIdx] ? cands[existIdx].positionList : null;
-          if (Array.isArray(pl) && pl.length > 0) updated.positionList = pl.map(p => ({ ...p }));
-          // 左右などの設定を落とさない（左右かどうかは今回の記録の形式に合わせる。セット数の数え方をそろえるため）
-          applySwapExtras(updated, { bilateral: !!ex.bilateral, startSide: ex.startSide || 'R' },
-            existIdx >= 0 ? cands[existIdx] : null);
-          if (existIdx >= 0) cands[existIdx] = updated;
-          else cands.push(updated);
-        }
-      }
-    });
-    saveSwapPool(swapPool);
+    // 代替種目の登録（回数・セット数）は、履歴全体から作り直す（起動時と同じ処理）。
+    // 追加した日の値でそのまま上書きすると、古い日付の記録で登録が古い値に戻ってしまう
+    try { syncSwapPoolFromHistory(); } catch (e) { /* noop */ }
 
     closePastEntryFormModal();
     toast(`✓ ${year}年${month + 1}月${day}日の記録を追加`);
@@ -25696,12 +25872,16 @@
         ex.currentWeight = ex.targetWeight;
         ex.currentReps = ex.targetReps;
       }
-      if (!ex.currentSets) ex.currentSets = ex.targetSets;
+      if (!ex.currentSets) {
+        // セット数の項目を持たない記録は、記録の数から決める（MAXの分は除く）
+        const mtCnt = (ex.maxTraining && ex.maxTraining.enabled && ex.maxTraining.sets > 0) ? ex.maxTraining.sets : 0;
+        const recCnt = Array.isArray(ex.setRecords) ? ex.setRecords.length : 0;
+        ex.currentSets = ex.targetSets || ex.sets || Math.max(1, recCnt - mtCnt);
+      }
       // 時間計測系種目: 保存済みのdurationを実行時フィールドへシード。
       // これが無いと編集モードで「戻る」→再完了した際に、上タイマーが動かない編集モードでは
       // elapsedSecondsが0のままduration=0が確定し、記録済みの経過時間が不可逆に消えていた
-      if ((ex.cardio || ex.hiit || ex.core || ex.other)
-          && typeof ex.duration === 'number' && ex.duration > 0
+      if (typeof ex.duration === 'number' && ex.duration > 0
           && (ex.elapsedSeconds == null || ex.elapsedSeconds === 0)) {
         ex.elapsedSeconds = ex.duration;
         ex.exStarted = true;
@@ -25818,6 +25998,9 @@
     workoutSession.exercises.forEach(ex => {
       if (ex.cardio) return;
       if (!ex.judge && (!ex.setRecords || ex.setRecords.length === 0)) return;
+      // スキップした種目（代替で外した種目を含む）は「前回」に書かない
+      // （書くと、次に履歴から作り直されるまで、行っていない数値が「前回」に表示される）
+      if (ex.judge === 'skip') return;
       // 全セット記録を保存用に整形（isMax, side, 当時の目標値, 判定結果も保持）
       // ※後から目標値が変更されても、記録時の判定（緑/赤）が変わらないようにする
       const allSetRecords = ex.setRecords && ex.setRecords.length > 0
@@ -25870,7 +26053,9 @@
       // 【修正】プールのキーは「メニューID」（従来は誤って元種目名をキーにしており、
       // 更新がどこからも読まれずゴミキーが蓄積していた）
       // ただし、手動編集された(manualEdit)代替種目は登録時の値を尊重し、ワークアウト結果で上書きしない
-      if (ex.swappedFrom && workoutSession.menuId) {
+      // 過去の記録の編集では、ここでは登録を変えない（下で履歴全体から作り直す。
+      // 古い日付の記録で、登録の回数・セット数が古い値に戻るのを防ぐ）
+      if (ex.swappedFrom && workoutSession.menuId && !wasEditing) {
         const poolKey = workoutSession.menuId;
         if (!swapPool[poolKey]) swapPool[poolKey] = [];
         const candidates = swapPool[poolKey];
@@ -25917,6 +26102,7 @@
     // 過去日付の記録追加フォームと同じ扱い）
     if (wasEditing) {
       try { rebuildLastWeightsFromHistory(hist); } catch (e) { /* noop */ }
+      try { syncSwapPoolFromHistory(); } catch (e) { /* noop */ }
     }
     toast(wasEditing ? '✓ 記録を更新' : '✓ お疲れさま！');
     // アラート音・種目内タイマーの残留を確実に停止（次セッションへの持ち越し防止）
@@ -27104,7 +27290,9 @@
 
       // プロファイルが既にあればホーム、なければセットアップから開始
       const profile = getProfile();
-      if (profile && Array.isArray(profile.availableDays) && profile.availableDays.length > 0) {
+      // 曜日が0日でも、設定済みなら既存ユーザーとして扱う
+      // （新規扱いにすると、読み直すたびに表紙が出て、途中だった記録の復元確認も出ない）
+      if (profile) {
         // 既存ユーザー
         if (isFreshLaunch) {
           // 完全終了後の初回起動：welcomeを一度表示してからホームへ
@@ -27216,13 +27404,19 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') {
       try { if (typeof saveWorkoutDraft === 'function') saveWorkoutDraft(); } catch (_) {}
+    try { if (typeof saveOneOffSettings === 'function') saveOneOffSettings(); } catch (_) {}
+    } else {
+      // 画面へ戻った時：ホームを開いたまま日付が変わっていれば、今日の表示に作り直す
+      try { if (typeof refreshHomeIfDateChanged === 'function') refreshHomeIfDateChanged(); } catch (_) {}
     }
   });
   window.addEventListener('pagehide', () => {
     try { if (typeof saveWorkoutDraft === 'function') saveWorkoutDraft(); } catch (_) {}
+    try { if (typeof saveOneOffSettings === 'function') saveOneOffSettings(); } catch (_) {}
   });
   window.addEventListener('beforeunload', () => {
     try { if (typeof saveWorkoutDraft === 'function') saveWorkoutDraft(); } catch (_) {}
+    try { if (typeof saveOneOffSettings === 'function') saveOneOffSettings(); } catch (_) {}
   });
 
   // ===== 自動更新（キャッシュ対策）=====
@@ -27266,13 +27460,17 @@
 <script>
   if ('serviceWorker' in navigator) {
     // 既に登録されているSWがあれば、すべて解除
+    // （同じ配信元に置かれた別のアプリの分は触らない。このアプリの場所より下の登録と、kinlog で始まるキャッシュだけ）
+    var kinlogAppBase = new URL('./', location.href).href;
     navigator.serviceWorker.getRegistrations().then((regs) => {
-      regs.forEach((reg) => { try { reg.unregister(); } catch (e) {} });
+      regs.forEach((reg) => {
+        try { if (String(reg.scope || '').indexOf(kinlogAppBase) === 0) reg.unregister(); } catch (e) {}
+      });
     }).catch(() => {});
-    // キャッシュも全て削除（CacheStorage API）
+    // キャッシュも削除（CacheStorage API）
     if ('caches' in window) {
       caches.keys().then((keys) => {
-        keys.forEach((k) => { try { caches.delete(k); } catch (e) {} });
+        keys.forEach((k) => { try { if (String(k).indexOf('kinlog') === 0) caches.delete(k); } catch (e) {} });
       }).catch(() => {});
     }
   }
