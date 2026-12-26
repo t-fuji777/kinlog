@@ -15260,7 +15260,6 @@
       remapExerciseTimers(i => (i >= 0 && i < perm.length) ? perm[i] : i);
       workoutReorderPerm = workoutSession.exercises.map((_, i) => i);
     }
-    rebaseRunningExercises();
     reorderingIdx = null;
     renderExerciseList();
     toast('✓ 元に戻しました');
@@ -25921,16 +25920,7 @@
   //   押した種目だけ取り込むやり方では、他の種目に打ち込んだ値が消える）
   function syncAllPastEntryInputs() {
     if (!pastEntryContext || !Array.isArray(pastEntryContext.exercises)) return;
-    commitFocusedPastEntryInput();
     pastEntryContext.exercises.forEach((_, i) => syncPastEntryInputs(i));
-  }
-  // 入力中（カーソルが入ったまま）の欄を確定させる。
-  // 確定の時に動く処理（重量を後ろのセットへ写す・小数1桁にそろえる）を、画面の作り直しや保存の前に済ませる
-  function commitFocusedPastEntryInput() {
-    try {
-      const ae = document.activeElement;
-      if (ae && ae.tagName === 'INPUT' && ae.closest && ae.closest('.past-entry-ex-card')) ae.blur();
-    } catch (e) { /* noop */ }
   }
   // 入力された数字の文字をそろえる（全角の数字・読点の小数点も受け付ける）
   function pastEntryNumText(v) {
@@ -26093,7 +26083,7 @@
   // 経過時間入力欄：blur時に0埋めする（5 → 05 など、minlength分まで）
   function padPastEntryDurationField(inp, minLen) {
     if (!inp) return;
-    const v = inp.value.trim();
+    const v = pastEntryNumText(inp.value);
     if (v === '' || isNaN(parseInt(v, 10))) return; // 空または不正値はそのまま
     const n = parseInt(v, 10);
     if (n < 0) return;
@@ -26366,7 +26356,7 @@
       return;
     }
 
-    // 各カードの入力値を吸い上げ（入力中の欄は先に確定させる）
+    // 各カードの入力値を吸い上げ
     syncAllPastEntryInputs();
 
     // 保存対象の種目を組み立て
@@ -26461,8 +26451,8 @@
       const durCard = document.querySelector(`.past-entry-ex-card[data-ex-idx="${exIdxInPast}"]`);
       const durMinEl = durCard?.querySelector('.past-entry-duration-min');
       const durSecEl = durCard?.querySelector('.past-entry-duration-sec');
-      const dMin = durMinEl ? (parseInt(durMinEl.value, 10) || 0) : 0;
-      const dSec = durSecEl ? (parseInt(durSecEl.value, 10) || 0) : 0;
+      const dMin = durMinEl ? (parseInt(pastEntryNumText(durMinEl.value), 10) || 0) : 0;
+      const dSec = durSecEl ? (parseInt(pastEntryNumText(durSecEl.value), 10) || 0) : 0;
       const durationSec = dMin * 60 + dSec;
       if (durationSec > 0) {
         exRecord.duration = durationSec;
@@ -26728,8 +26718,8 @@
     // 総タイム（分:秒）から秒数を算出
     const minEl = document.getElementById('pastEntryTotalMin');
     const secEl = document.getElementById('pastEntryTotalSec');
-    const mn = minEl ? parseInt(minEl.value, 10) || 0 : 0;
-    const sc = secEl ? parseInt(secEl.value, 10) || 0 : 0;
+    const mn = minEl ? parseInt(pastEntryNumText(minEl.value), 10) || 0 : 0;
+    const sc = secEl ? parseInt(pastEntryNumText(secEl.value), 10) || 0 : 0;
     const totalSeconds = mn * 60 + sc;
     const dateObj = new Date(year, month, day, 12, 0, 0);
     // menuName も保存：将来このメニューを削除しても、カレンダー等で「不明」ではなく
@@ -27951,7 +27941,7 @@
   function selectMenuColor(menuId, color) {
     if (isAdminMode) return; // テストモード時は変更不可
     // すでに選んでいる色を押した時は何もしない
-    try { if (getMenuColors()[menuId] === color) return; } catch (e) { /* noop */ }
+    try { if (String(getMenuColor(menuId)).toLowerCase() === String(color).toLowerCase()) return; } catch (e) { /* noop */ }
     setMenuColor(menuId, color);
     // メニューエディタを再描画（スウォッチの選択状態を更新）
     if (typeof renderMenuEditor === 'function') {
