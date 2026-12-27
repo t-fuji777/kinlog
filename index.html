@@ -19959,6 +19959,8 @@
     currentRenameContext = { oldName, exIdx };
     document.getElementById('renameOldName').textContent = oldName;
     document.getElementById('renameInput').value = oldName;
+    // 前回の赤枠（文字数オーバー）を残さない
+    document.getElementById('renameInput').classList.remove('input-error');
     document.getElementById('renameModal').classList.add('show');
     setTimeout(() => {
       const input = document.getElementById('renameInput');
