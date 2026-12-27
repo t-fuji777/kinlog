@@ -20092,6 +20092,7 @@
       }
     } catch (e) { /* noop */ }
     // 「変更しない」と答えた重量を、新しい名前へ付け替える（付け替えないと同じ重量でもう一度確認が出る）
+    const declMoved = [];
     try {
       declBefore.forEach((pair, i) => {
         [false, true].forEach((isMax, k) => {
@@ -20099,6 +20100,7 @@
           if (nk !== pair[k] && declinedDefaultWeights[pair[k]] !== undefined) {
             declinedDefaultWeights[nk] = declinedDefaultWeights[pair[k]];
             delete declinedDefaultWeights[pair[k]];
+            declMoved.push([pair[k], nk]);
           }
         });
       });
@@ -20142,6 +20144,15 @@
             if (currentWorkout && Array.isArray(currentWorkout.exercises)) {
               currentWorkout.exercises.forEach(x => { if (x && x.name === newName) x.name = oldName; });
             }
+          } catch (e2) { /* noop */ }
+          // 「変更しない」と答えた重量の控えも、元の名前へ戻す
+          try {
+            declMoved.forEach(m => {
+              if (declinedDefaultWeights[m[1]] !== undefined) {
+                declinedDefaultWeights[m[0]] = declinedDefaultWeights[m[1]];
+                delete declinedDefaultWeights[m[1]];
+              }
+            });
           } catch (e2) { /* noop */ }
           renderExerciseList();
           return false;
@@ -26771,6 +26782,8 @@
         // 登録済みの代替と同じ名前を入れた時は、一覧から選んだ時と同じく、その登録（器具・左右・URL）を使う
         // （使わないと、元の種目の形式のまま記録され、登録の器具や左右の設定まで書き換わることがある）
         const typedName = name.trim();
+        // 今の代替と同じ名前を入れた時は、何も変えずに閉じる（登録を当て直すと、足した行と入力した値が消える）
+        if (ex.swappedFrom && typedName === ex.name) { closePastEntrySwapModal(); return; }
         const registered = (candidates || []).find(c => c && c.name === typedName);
         if (applyPastEntrySwap(idx, registered || {
           name: typedName,
@@ -27560,7 +27573,11 @@
       // 記録の編集：枠より記録が少ないまま完了になっていた種目（過去の記録の追加で、MAXだけ・片側だけを入れたもの）は、
       // 触って完了の印が外れていても完了のまま保存する（記録したセットの判定から決め直す）
       if (Object.prototype.hasOwnProperty.call(e, '_editShortJudge')) {
-        shortBackup.push({ e, mark: e._editShortJudge, judge: e.judge });
+        shortBackup.push({ e, mark: e._editShortJudge, judge: e.judge, duration: e.duration });
+        if (editingHistoryDate && !e.judge && !(Array.isArray(e.setRecords) && e.setRecords.length > 0)) {
+          // 記録をすべて戻した時は、時間も残さない（セットも完了の印も無いのに、時間だけが合計に入る）
+          e.duration = null;
+        }
         if (editingHistoryDate && !e.judge && Array.isArray(e.setRecords) && e.setRecords.length > 0) {
           const mtJ = e.maxTraining;
           const miss = e.setRecords.some(r => {
@@ -27608,8 +27625,9 @@
       if (!retrySaveFreeing(freeKeys, () => saveHistory(hist))) {
         // 続きを行えるように、時間の控えを保存の前の状態へ戻す
         // （戻さないと、まだ終わっていない種目の時間が止まったままになる）
+        // （時間は、先に印の分を戻してから控えの分を戻す。控えの分が、書き換える前の値）
+        shortBackup.forEach(b => { b.e._editShortJudge = b.mark; b.e.judge = b.judge; b.e.duration = b.duration; });
         heldBackup.forEach(b => { b.e._heldDuration = b.held; b.e.duration = b.duration; });
-        shortBackup.forEach(b => { b.e._editShortJudge = b.mark; b.e.judge = b.judge; });
         toast('⚠︎ 保存に失敗しました（容量不足の可能性）。記録は消していません');
         return false;
       }
