@@ -24162,6 +24162,14 @@
         const renameOp = migrateExerciseRename(menuId, originalName, exerciseData.name);
         if (undoStack.length > 0) undoStack[undoStack.length - 1].renameOp = renameOp;
         renameSubstituteInSuspendedWorkout(menuId, originalName, exerciseData.name);
+        // 名前を変えただけで外したわけではないので、旧名の「外した」目印は残さない
+        // （残ると、後で旧名を代替として記録しても登録されない）。
+        // 記録の名前を引き継げず旧名の代替が記録に残っている時だけは、復活を防ぐため目印を残す
+        try {
+          const oldStillRecorded = loadHistory().some(s => s && s.menuId === menuId && Array.isArray(s.exercises)
+            && s.exercises.some(e => e && e.swappedFrom && e.name === originalName));
+          if (!oldStillRecorded) unmarkSwapRemoved(menuId, originalName);
+        } catch (_) { /* noop */ }
       }
       } catch (e) {
         // 途中で保存できなかった時は、消した旧名の登録も含めて戻す
@@ -25952,9 +25960,14 @@
       menuIds = (priority && priority.length > 0) ? priority : getAllMenuIds();
     }
     list.innerHTML = '';
+    let menuSeen = 0;
     menuIds.forEach(menuId => {
       const menu = getMenu(menuId);
       if (!menu) return;
+      menuSeen++;
+      // 種目が1つも無いメニュー（空、またはすべて保管）は出さない
+      // （選ぶと中身の無い入力画面が開き、何も保存できない。取り込みの選択と同じ扱い）
+      if (!(menu.exercises || []).some(e => e && !e.stored)) return;
       const btn = document.createElement('button');
       btn.className = 'past-entry-menu-item';
       btn.textContent = menu.name + ` (${(menu.exercises || []).filter(e => e && !e.stored).length} 種目)`;
@@ -25968,7 +25981,7 @@
     if (!list.children.length) {
       const empty = document.createElement('div');
       empty.style.cssText = 'font-size:13px; color:var(--text-4); padding:12px 4px; text-align:center;';
-      empty.textContent = 'メニューがありません';
+      empty.textContent = menuSeen ? '種目のあるメニューがありません' : 'メニューがありません';
       list.appendChild(empty);
     }
     modal.classList.add('show');
@@ -28979,6 +28992,10 @@
           }, 700);
         }
       } catch (e) { /* noop */ }
+
+      // 古い版で元メニューへまとめられた代替を、複製メニューへ戻す（一度だけ）。
+      // 下の同期より先に行う（同期が先だと複製メニューの登録が作られ、戻す処理が「済み」と見て何もしない）
+      try { migSwapPoolUnshare(); } catch (e) { /* noop */ }
 
       // 履歴から代替種目プールを同期（既存データに新規代替があれば追加）
       // （ここで失敗すると、この後の「画面を出す」処理まで進めず、起動のたびに真っ白になる）
