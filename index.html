@@ -357,6 +357,16 @@
     max-width: 460px;
     margin: 16px auto 0;
   }
+  /* ホームの一番下：バージョン表示（単発ボタンの下・左右中央） */
+  .home-version {
+    flex: 0 0 auto;
+    margin-top: 10px;
+    text-align: center;
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-2);
+    letter-spacing: 0.04em;
+  }
   .home-quick-label {
     font-size: 11px;
     color: var(--text-3);
@@ -8101,6 +8111,8 @@
       <div class="home-quick-label" id="homeQuickLabel">単発で行う（記録は残りません）</div>
       <div class="home-quick-row" id="homeQuickRow"></div>
     </div>
+    <!-- バージョン表示（公開のたびに書き換える。形式：年.月.日-その日の何回目か） -->
+    <div class="home-version" id="appVersionLabel">バージョン 2026.12.27-2</div>
   </section>
 
   <section class="screen" id="screen-workout">
@@ -8282,9 +8294,6 @@
       <span class="data-io-icon">⚠︎</span>
       <span class="data-io-label">すべてのデータをクリア</span>
     </button>
-
-    <!-- バージョン表示（公開のたびに書き換える。形式：年.月.日-その日の何回目か） -->
-    <div id="appVersionLabel" style="margin-top: 32px; text-align: center; font-size: 12px; color: var(--text-2); letter-spacing: 0.04em;">バージョン 2026.12.27-1</div>
 
   </section>
 
