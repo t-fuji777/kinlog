@@ -10460,7 +10460,7 @@
           if (e[from] != null) { e[to] = e[from]; delete e[from]; }
         });
         if (e.reps == null && e.targetReps == null) e.reps = 10;
-        if (e.sets == null && e.targetSets == null) e.sets = 3;
+        if (e.sets == null && e.targetSets == null) e.sets = e.bilateral ? 6 : 3;
         if (e.weight == null && e.targetWeight == null) e.weight = 0;
       }
     });
@@ -17460,7 +17460,7 @@
               <div class="hiit-simple-time hiit-time-with-steps ${(timerState.running || isAllDone) ? 'running' : ''} ${(!timerState.running && timerState.elapsed > 0 && remainingSec > 0 && !timerState.completed) ? 'paused' : ''} ${timerState.completed ? 'done' : ''}" id="hiitRoundTime-${idx}" data-target="${roundTargetSec}" onclick="toggleHiitRoundTimer(${idx})">
                 <button class="hiit-time-step minus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, -10)" ${(timerState.running || timerState.completed || isAllDone) ? 'disabled' : ''} title="−10秒">−</button>
                 <div class="hiit-time-center">
-                  <span class="hiit-simple-time-value">${formatDuration(isAllDone ? 0 : remainingSec)}</span>
+                  <span class="hiit-simple-time-value">${formatDuration(isAllDone ? 0 : (timerState.completed ? roundTargetSec : remainingSec))}</span>
                   <span class="hiit-simple-time-hint">※タップ</span>
                 </div>
                 <button class="hiit-time-step plus" onclick="event.stopPropagation(); adjustHiitTargetSec(${idx}, 10)" ${(timerState.running || timerState.completed || isAllDone) ? 'disabled' : ''} title="+10秒">+</button>
@@ -17992,7 +17992,7 @@
       }
       // 周りのボタンを、タイマーが止まった今の状態に合わせる
       // （インターバルが始まらない場面では描き直されず、リセットや秒数の＋−が押せないままだった）
-      try { renderExerciseList(); } catch (_) { /* noop */ }
+      try { renderListAtCountdownEnd(); } catch (_) { /* noop */ }
     }
   }
 
@@ -18726,7 +18726,7 @@
           // ラウンド枠の running 表示を解除
           if (typeof updateHiitToggleUI === 'function') updateHiitToggleUI(idx);
           // 周りのボタン（やり直し・本数・最後の1本での「完了」）を、止まった今の状態に合わせる
-          try { renderExerciseList(); } catch (_) { /* noop */ }
+          try { renderListAtCountdownEnd(); } catch (_) { /* noop */ }
           // 【注意】インターバルタイマーの自動起動は「アラートを止めた時」のみ行う。
           // ここ（0秒到達時）では起動しない（マスター指示：赤いアラートを止めるまでインターバル起動しない）
         }
@@ -18831,6 +18831,16 @@
   function cancelEraseConfirm() {
     const modal = document.getElementById('hiitEraseConfirmModal');
     if (modal) modal.classList.remove('show');
+  }
+
+  // カウントダウンが0になった時に、周りのボタンを止まった状態に合わせて描き直す
+  function renderListAtCountdownEnd() {
+    // 並べ替えでカードをつかんでいる間は描き直さない（離した時に描き直される。ここで描き直すと落とす位置が1つずれる）
+    if (document.querySelector('.exercise.dragging')) return;
+    // 入力中の体重は、欄が消える前に確定させる（確定させないと入力が捨てられる）
+    const ae = document.activeElement;
+    if (ae && ae.classList && ae.classList.contains('chin-bw-input')) { try { commitChinBwInput(ae); } catch (_) {} }
+    renderExerciseList();
   }
 
   // 直前の記録済みセットを取り消し
@@ -27144,7 +27154,13 @@
     // 編集用に currentWeight/Reps/Sets を補正
     workoutSession.exercises.forEach(ex => {
       // セットごとの記録を持たない古い形の種目は、空の記録として扱う（無いままだとカードが描けず、編集画面が止まる）
-      if (!Array.isArray(ex.setRecords)) ex.setRecords = [];
+      if (!Array.isArray(ex.setRecords)) {
+        ex.setRecords = [];
+        // 保存した後も「前回」にその時の重量・回数・セット数が出るように、古い形の項目名でも持たせる
+        if (ex.weight == null) { const v = ex.currentWeight ?? ex.targetWeight; if (v != null) ex.weight = v; }
+        if (ex.reps == null) { const v = ex.currentReps ?? ex.targetReps; if (v != null) ex.reps = v; }
+        if (ex.sets == null) { const v = ex.currentSets || ex.targetSets; if (v) ex.sets = v; }
+      }
       if (ex.setRecords && ex.setRecords.length > 0) {
         const last = ex.setRecords[ex.setRecords.length - 1];
         ex.currentWeight = chinRestoreWeight(ex, last);
