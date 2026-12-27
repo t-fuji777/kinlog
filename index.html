@@ -840,6 +840,10 @@
   body.theme-white .tab {
     color: #000000;
   }
+  /* 白テーマ時：選択中のタブの下線は黒（白のままだと白地に溶けて、どちらを開いているか分からない） */
+  body.theme-white .tab.active {
+    border-bottom-color: #000000;
+  }
   /* 音源選択 */
   .sound-grid {
     display: grid;
@@ -1039,7 +1043,8 @@
   .data-io-btn.danger {
     border-color: rgba(239, 68, 68, 0.4);
     background: rgba(239, 68, 68, 0.06);
-    color: #FCA5A5;
+    /* 白い地の上に置かれるので、薄い赤（#FCA5A5）では読みにくい。丸印と同じ赤にする */
+    color: var(--warn);
   }
   .data-io-btn.danger:active {
     background: rgba(239, 68, 68, 0.12);
@@ -9522,10 +9527,16 @@
             try { startElapsedTimer(); } catch (_) {}
           }, 100);
         } else {
-          // 表示だけ更新
+          // 表示だけ更新（止めていた時は種目カードと同じ「停止中」の色。記録の編集中はリセットを押せない表示にする）
           try {
             const elTimer = document.getElementById('elapsedTimer');
-            if (elTimer) elTimer.innerHTML = formatElapsedHtml(elapsedAccumulatedMs);
+            if (elTimer) {
+              elTimer.innerHTML = formatElapsedHtml(elapsedAccumulatedMs);
+              elTimer.classList.remove('active');
+              elTimer.classList.toggle('paused', !editingHistoryDate);
+            }
+            const resetBtnR = document.querySelector('.elapsed-box .timer-reset-btn');
+            if (resetBtnR) resetBtnR.disabled = !!editingHistoryDate;
           } catch (_) {}
         }
       }
@@ -10380,7 +10391,13 @@
     try {
       const h = JSON.parse(localStorage.getItem('wo_history') || '[]');
       // 配列でない値や、記録の形をしていない要素は使わない（そのまま使うと画面の表示や保存が止まる）
-      return Array.isArray(h) ? h.filter(s => s && typeof s === 'object' && !Array.isArray(s)) : [];
+      if (!Array.isArray(h)) return [];
+      const list = h.filter(s => s && typeof s === 'object' && !Array.isArray(s));
+      list.forEach(s => {
+        if (!Array.isArray(s.exercises)) s.exercises = [];
+        else if (s.exercises.some(e => !e || typeof e !== 'object')) s.exercises = s.exercises.filter(e => e && typeof e === 'object');
+      });
+      return list;
     } catch { return []; }
   }
   function saveHistory(h) {
@@ -10425,6 +10442,29 @@
 
   // ========== CUSTOM MENU STORAGE ==========
   // Stores overrides per menu: { menuId: [{ name, weight, reps, sets, position, cardio, hiit, protocol }] }
+  // 以前の版の不具合で壊れた形のまま残っている種目の設定を、読み込む時に使える形へ直す。
+  // ここでは保存しない（直した形は、次にそのメニューを保存した時に一緒に保存される）。
+  //  ・回数・セット数の無いMAX設定（重量だけ）→ MAXなし。ワークアウトでは元からMAXなしとして扱っていて、
+  //    メニュー編集では「undefined回」と表示され、編集画面で保存できなかった
+  //  ・回数・セット数の無い筋トレ種目（名前と重量だけ）→ 10回×3セット（過去の記録の追加の入力欄と同じ値）。
+  //    そのままだとワークアウトで回数・セット数が数字にならず、1セットで「未達」になり完了できなかった
+  function repairMenuDefList(list) {
+    if (!Array.isArray(list)) return;
+    list.forEach(e => {
+      if (!e || typeof e !== 'object') return;
+      if (e.maxTraining && e.maxTraining.enabled && !(Number(e.maxTraining.sets) > 0)) e.maxTraining = null;
+      if (!e.cardio && !e.hiit && !e.core && !e.other && !e.cardioMachine) {
+        // 別の項目名（targetWeight など）で持っている設定は、編集画面が読む項目名へ移す
+        // （移さないと編集画面が空欄で開き、保存しても元の値が優先されて変更が効かない）
+        [['targetWeight', 'weight'], ['targetReps', 'reps'], ['targetSets', 'sets']].forEach(([from, to]) => {
+          if (e[from] != null) { e[to] = e[from]; delete e[from]; }
+        });
+        if (e.reps == null && e.targetReps == null) e.reps = 10;
+        if (e.sets == null && e.targetSets == null) e.sets = 3;
+        if (e.weight == null && e.targetWeight == null) e.weight = 0;
+      }
+    });
+  }
   function loadCustomMenus() {
     if (isAdminMode) return {}; // テストモード時はデフォルトのみ
     try {
@@ -10449,6 +10489,7 @@
       if (dirty) {
         try { localStorage.setItem('wo_custom_menus', JSON.stringify(m)); } catch (_) {}
       }
+      Object.keys(m).forEach(menuId => repairMenuDefList(m[menuId]));
       return m;
     } catch { return {}; }
   }
@@ -10876,7 +10917,13 @@
 
   function loadUserMenus() {
     if (isAdminMode) return {}; // テストモード時はユーザー定義メニューを隠す
-    try { return JSON.parse(localStorage.getItem('wo_user_menus') || '{}'); }
+    try {
+      const um = JSON.parse(localStorage.getItem('wo_user_menus') || '{}');
+      if (um && typeof um === 'object') {
+        Object.keys(um).forEach(id => { if (um[id] && typeof um[id] === 'object') repairMenuDefList(um[id].exercises); });
+      }
+      return um;
+    }
     catch { return {}; }
   }
   function saveUserMenus(m) {
@@ -10982,6 +11029,13 @@
       el.onclick = () => selectMenuForDay(menuId);
       list.appendChild(el);
     });
+    // メニューが1つも無い時は、空の一覧だけにせず、その旨を出す
+    if (!list.children.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:13px; color:var(--text-4); padding:12px 4px; text-align:center;';
+      empty.textContent = 'メニューがありません';
+      list.appendChild(empty);
+    }
     document.getElementById('menuPickerModal').classList.add('show');
   }
 
@@ -11106,6 +11160,13 @@
       el.onclick = () => assignOrphanHistoryTo(menuId);
       list.appendChild(el);
     });
+    // メニューが1つも無い時は、空の一覧だけにせず、その旨を出す
+    if (!list.children.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:13px; color:var(--text-4); padding:12px 4px; text-align:center;';
+      empty.textContent = 'メニューがありません';
+      list.appendChild(empty);
+    }
     document.getElementById('menuPickerModal').classList.add('show');
   }
 
@@ -12257,6 +12318,8 @@
   }
 
   function renderSettings() {
+    // データ容量の表示も今の内容に合わせる（設定画面を開いたままメニューを増減した時に、開いた時の値のままだった）
+    try { updateStorageMeter(); } catch (e) { /* noop */ }
     const p = getProfile();
     if (!p) return;
 
@@ -17927,6 +17990,9 @@
         }
         // 最終セットでもインターバルは作動させない（完了確定なので）
       }
+      // 周りのボタンを、タイマーが止まった今の状態に合わせる
+      // （インターバルが始まらない場面では描き直されず、リセットや秒数の＋−が押せないままだった）
+      try { renderExerciseList(); } catch (_) { /* noop */ }
     }
   }
 
@@ -18659,6 +18725,8 @@
           }
           // ラウンド枠の running 表示を解除
           if (typeof updateHiitToggleUI === 'function') updateHiitToggleUI(idx);
+          // 周りのボタン（やり直し・本数・最後の1本での「完了」）を、止まった今の状態に合わせる
+          try { renderExerciseList(); } catch (_) { /* noop */ }
           // 【注意】インターバルタイマーの自動起動は「アラートを止めた時」のみ行う。
           // ここ（0秒到達時）では起動しない（マスター指示：赤いアラートを止めるまでインターバル起動しない）
         }
@@ -18780,7 +18848,8 @@
     }
     // 独立タイマーもリセット
     redoHiitRound(idx);
-    toast(`${ex.setRecords.length + 1}本目を取り消し`);
+    // 単発はカウンターや確認の表記に合わせて「セット」、通常は「本」
+    toast(`${ex.setRecords.length + 1}${(workoutSession && workoutSession.oneOff) ? 'セット' : '本'}目を取り消し`);
     renderExerciseList();
   }
 
@@ -19338,11 +19407,19 @@
     }
     // 今の値が一覧の上限より大きい時は、その値も一覧に加える
     // （過去の記録の追加では上限より大きい値も入れられる。開いて決定するだけで上限の値に変わるのを防ぐ）
+    // 一覧の範囲内でも、刻みに乗っていない値（器具の種類を変えた後の重量、チンニングの追加重量など）は同じように加える
+    // （開いて決定するだけで、近い刻みの値に変わるのを防ぐ）。一覧の下限より小さい値は、これまで通り下限に寄せる
     if (typeof currentValue === 'number' && isFinite(currentValue) && values.length > 0
-        && currentValue > Math.max.apply(null, values)) {
-      values.push(currentValue);
-      const cd = (currentValue.toString().split('.')[1] || '').length;
-      if (cd > decimals) decimals = cd;
+        && currentValue > Math.min.apply(null, values)
+        && !values.some(v => Math.abs(v - currentValue) < 1e-6)) {
+      // 計算の端数（10.600000000000001 など）は落として扱う
+      currentValue = Math.round(currentValue * 100) / 100;
+      if (!values.some(v => Math.abs(v - currentValue) < 1e-6)) {
+        values.push(currentValue);
+        values.sort((a, b) => a - b);
+        const cd = (currentValue.toString().split('.')[1] || '').length;
+        if (cd > decimals) decimals = cd;
+      }
     }
     values.forEach(v => {
       const el = document.createElement('div');
@@ -20263,7 +20340,14 @@
     try {
       const raw = JSON.parse(localStorage.getItem('wo_swap_pool') || '{}');
       // メニューID別の連想配列形式であることを確認
-      if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+      if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+        // 並びの形をしていない値や、種目の形をしていない要素は使わない（そのメニューの編集画面が描けなくなる）
+        Object.keys(raw).forEach(k => {
+          if (!Array.isArray(raw[k])) delete raw[k];
+          else if (raw[k].some(c => !c || typeof c !== 'object')) raw[k] = raw[k].filter(c => c && typeof c === 'object');
+        });
+        return raw;
+      }
       return {};
     } catch { return {}; }
   }
@@ -22698,6 +22782,8 @@
     });
     currentEditorMenuId = null;
     renderMenuEditList();
+    // 種目を増減した分を、データ容量の表示にも反映する
+    try { updateStorageMeter(); } catch (e) { /* noop */ }
     // メニュー編集を終えたら設定画面の一番上（メニュー編集セクション）へ戻す
     // （下の週間スケジュール位置のまま残らないように）
     try {
@@ -25632,6 +25718,13 @@
       };
       list.appendChild(btn);
     });
+    // メニューが1つも無い時は、空の一覧だけにせず、その旨を出す
+    if (!list.children.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'font-size:13px; color:var(--text-4); padding:12px 4px; text-align:center;';
+      empty.textContent = 'メニューがありません';
+      list.appendChild(empty);
+    }
     modal.classList.add('show');
   }
   function closePastEntryMenuModal() {
@@ -26705,8 +26798,11 @@
         const dashSpeedInp = card?.querySelector('[data-field="dashSpeed"]');
         const roundsInp = card?.querySelector('[data-field="rounds"]');
         const durInp = card?.querySelector('[data-field="duration"]');
-        const dashSpeed = parseFloat(dashSpeedInp?.value) || (ex.protocol?.dashSpeed || 12);
-        const rounds = parseInt(roundsInp?.value, 10) || (ex.protocol?.rounds || 8);
+        // 空欄の時だけメニューの設定値を使う（0 と入れた時まで設定値に置き換えると、入れていない本数で記録される）
+        const dsRaw = String(dashSpeedInp?.value ?? '').trim();
+        const rdRaw = String(roundsInp?.value ?? '').trim();
+        const dashSpeed = dsRaw === '' ? (ex.protocol?.dashSpeed || 12) : parseFloat(dsRaw);
+        const rounds = rdRaw === '' ? (ex.protocol?.rounds || 8) : parseInt(rdRaw, 10);
         const dur = parseFloat(durInp?.value);
         // 3つとも未入力なら、この種目は記録しない
         const hiitEntered = [dashSpeedInp, roundsInp, durInp].some(el => el && String(el.value).trim() !== '');
@@ -26718,13 +26814,16 @@
           for (let r = 0; r < rounds; r++) {
             exRecord.setRecords.push({ weight: dashSpeed, reps: 1, time: perRound });
           }
-          if (totalSec > 0) exRecord.duration = totalSec;
+          // 経過時間も入っている時は、そちらを残す（有酸素マシンと同じ扱い）
+          if (totalSec > 0 && !(durationSec > 0)) exRecord.duration = totalSec;
           exRecord.judge = 'ok';
           exercises.push(exRecord);
           recordedCount++;
-        } else if (!entryProblem && durationSec > 0) {
-          // 経過時間だけ入れた種目は、黙って落とさずに知らせる
-          entryProblem = `「${ex.name}」に未入力の項目があります`;
+        } else if (!entryProblem && (hiitEntered || durationSec > 0)) {
+          // 経過時間だけ入れた種目や、本数・速度が0の種目は、黙って落とさずに知らせる
+          entryProblem = (hiitEntered && !(dashSpeed > 0 && rounds > 0))
+            ? `「${ex.name}」の速度と本数は1以上で入力してください`
+            : `「${ex.name}」に未入力の項目があります`;
         }
       } else if (isMachine && ex.machineProtocol) {
         // マシン有酸素：incline/speed/minutes or rpm/minutes
@@ -26767,7 +26866,8 @@
         const card = document.querySelector(`.past-entry-ex-card[data-ex-idx="${pastEntryContext.exercises.indexOf(ex)}"]`);
         const dur = parseFloat(card?.querySelector('[data-field="duration"]')?.value);
         if (!isNaN(dur) && dur > 0) {
-          exRecord.duration = Math.round(dur * 60);
+          // 経過時間も入っている時は、そちらを残す（有酸素マシンと同じ扱い）
+          exRecord.duration = durationSec > 0 ? durationSec : Math.round(dur * 60);
           exRecord.judge = 'ok';
           exercises.push(exRecord);
           recordedCount++;
@@ -27043,6 +27143,8 @@
     }
     // 編集用に currentWeight/Reps/Sets を補正
     workoutSession.exercises.forEach(ex => {
+      // セットごとの記録を持たない古い形の種目は、空の記録として扱う（無いままだとカードが描けず、編集画面が止まる）
+      if (!Array.isArray(ex.setRecords)) ex.setRecords = [];
       if (ex.setRecords && ex.setRecords.length > 0) {
         const last = ex.setRecords[ex.setRecords.length - 1];
         ex.currentWeight = chinRestoreWeight(ex, last);
@@ -27905,9 +28007,9 @@
           return obj;
         }) : [];
         const entry = {
-          weight: lastSet ? lastSet.weight : (ex.weight || 0),
-          reps: ex.reps || (lastSet ? lastSet.reps : 0),
-          sets: ex.sets || (Array.isArray(ex.setRecords) ? ex.setRecords.length : 0),
+          weight: lastSet ? lastSet.weight : (ex.weight || (Array.isArray(ex.setRecords) ? 0 : (ex.currentWeight ?? ex.targetWeight ?? 0))),
+          reps: ex.reps || (lastSet ? lastSet.reps : (Array.isArray(ex.setRecords) ? 0 : (ex.currentReps ?? ex.targetReps ?? 0))),
+          sets: ex.sets || (Array.isArray(ex.setRecords) ? ex.setRecords.length : (ex.currentSets || ex.targetSets || 0)),
           judge: ex.judge || null,
           setRecords: enrichedSetRecords,
           // その時の単体／左右（後で設定を変えても、前回の表はその時の形で並べる）
@@ -28710,7 +28812,11 @@
         if (document.querySelector('#screen-history.active')) {
           const prevYmd = calStateYmd;
           resetCalendarIfDateChanged();
-          if (calStateYmd !== prevYmd) renderCalendar();
+          if (calStateYmd !== prevYmd) {
+            renderCalendar();
+            // 記録一覧の日付（前年以前は年を付ける）も今日を基準に作り直す
+            try { renderHistory(); } catch (_) { /* noop */ }
+          }
         }
       } catch (_) {}
     }
